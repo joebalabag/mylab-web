@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue'
 import { useTenantStore } from '../../stores/tenant'
 import ReportHeader from '../../components/ReportHeader.vue'
+import BarChart from '../../components/BarChart.vue'
 import { getCensusReport } from '../../api/reports'
 import { exportCsv, printReport } from '../../utils/csvExport'
 
@@ -49,6 +50,20 @@ function cell(v) {
   if (metric.value === 'patients') return v.patients
   if (metric.value === 'reports')  return v.reports
   return `${v.patients} / ${v.reports}`
+}
+
+// Workload chart — daily total across all sections.
+const workChartLabels = computed(() => data.value?.workload?.dates ?? [])
+const workChartData = computed(() => {
+  const dates = data.value?.workload?.dates ?? []
+  const t = data.value?.workload?.totals_per_date ?? {}
+  return dates.map(d => Number((t[d]?.[metric.value === 'patients' ? 'patients' : 'reports']) ?? 0))
+})
+
+// Workload grid lookup helper.
+function workCell(section_code, date) {
+  const row = (data.value?.workload?.rows ?? []).find(r => r.section_code === section_code && r.date === date)
+  return cell(row ?? { patients: 0, reports: 0 })
 }
 
 function exportRows() {
@@ -167,9 +182,53 @@ function exportRows() {
         </div>
       </div>
 
-      <!-- Workload tab placeholder — Task 7 fills this in. -->
-      <div v-if="tab==='workload'" class="card">
-        <div class="card-body text-xs text-slate-500">Workload view coming in the next step.</div>
+      <!-- Workload tab -->
+      <div v-if="tab==='workload'" class="space-y-4">
+        <div class="card">
+          <div class="card-header">
+            <div class="text-sm font-semibold text-slate-800 dark:text-slate-100">Daily total ({{ metric==='patients' ? 'Patients' : 'Reports' }})</div>
+          </div>
+          <div class="card-body">
+            <div v-if="loading" class="h-56 animate-pulse rounded bg-slate-50 dark:bg-slate-800"></div>
+            <div v-else-if="!(data?.workload?.dates?.length)" class="flex h-56 items-center justify-center text-xs text-slate-400 dark:text-slate-500">
+              No finalized reports in this range.
+            </div>
+            <div v-else class="h-56"><BarChart :labels="workChartLabels" :data="workChartData" :label="metric==='patients' ? 'Patients' : 'Reports'" /></div>
+          </div>
+        </div>
+
+        <div class="card overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="table w-full text-xs">
+              <thead class="bg-slate-50 dark:bg-slate-800 sticky top-0">
+                <tr>
+                  <th class="sticky left-0 bg-slate-50 dark:bg-slate-800 text-left">Section</th>
+                  <th v-for="d in (data?.workload?.dates ?? [])" :key="d" class="text-right whitespace-nowrap">{{ d.slice(5) }}</th>
+                  <th class="text-right font-bold">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="!data?.workload?.sections?.length">
+                  <td :colspan="(data?.workload?.dates?.length ?? 0) + 2" class="py-4 text-center text-xs text-slate-400 dark:text-slate-500">
+                    {{ loading ? 'Loading…' : 'No finalized reports in this range.' }}
+                  </td>
+                </tr>
+                <tr v-for="sec in (data?.workload?.sections ?? [])" :key="sec.code" class="border-b border-slate-100 dark:border-slate-800">
+                  <td class="sticky left-0 bg-white dark:bg-slate-900 font-semibold">{{ sec.name }}</td>
+                  <td v-for="d in (data?.workload?.dates ?? [])" :key="sec.code+d" class="text-right">{{ workCell(sec.code, d) }}</td>
+                  <td class="text-right font-bold">{{ cell(data?.workload?.totals_per_section?.[sec.code] ?? { patients: 0, reports: 0 }) }}</td>
+                </tr>
+              </tbody>
+              <tfoot v-if="data?.workload?.sections?.length" class="bg-slate-100 dark:bg-slate-800">
+                <tr class="font-bold">
+                  <td class="sticky left-0 bg-slate-100 dark:bg-slate-800">Total</td>
+                  <td v-for="d in (data?.workload?.dates ?? [])" :key="'t'+d" class="text-right">{{ cell(data?.workload?.totals_per_date?.[d] ?? { patients: 0, reports: 0 }) }}</td>
+                  <td class="text-right">{{ cell(data?.workload?.grand_total ?? { patients: 0, reports: 0 }) }}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
       </div>
     </div>
   </div>
