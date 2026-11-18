@@ -23,6 +23,7 @@ const REPORTS = [
   { key: 'payment-summary',     label: 'Payment Summary',       loader: () => import('../reports/PaymentSummaryReportView.vue') },
   { key: 'arrangements',        label: 'Arrangements',          loader: () => import('../reports/ArrangementsReportView.vue') },
   { key: 'test-analytics',      label: 'Test Analytics',        loader: () => import('../reports/TestAnalyticsReportView.vue') },
+  { key: 'census',              label: 'Census',                loader: () => import('../reports/CensusReportView.vue') }
 ]
 
 const asyncComponents = Object.fromEntries(
