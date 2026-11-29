@@ -7,6 +7,7 @@ import * as paymentsApi from '../api/tenantSubscriptionPayments'
 import * as historyApi from '../api/tenantSubscriptionHistory'
 import * as aiExtractionApi from '../api/aiExtraction'
 import Modal from '../components/Modal.vue'
+import ReceiptViewerModal from '../components/subscription/ReceiptViewerModal.vue'
 import { assetUrl } from '../api/client'
 import { money, formatDate, formatDateTime } from '../utils/format'
 import { loadPaypalSdk } from '../utils/paypalSdk'
@@ -499,10 +500,6 @@ const featuresToList = (text) => String(text || '')
   .filter(Boolean)
 
 const receiptView = ref({ show: false, url: '', title: '' })
-const receiptZoom = ref(1)
-const ZOOM_MIN = 0.5
-const ZOOM_MAX = 4
-const ZOOM_STEP = 0.25
 
 function openReceiptView(p) {
   if (!p?.payment_attachment_file) return
@@ -511,20 +508,9 @@ function openReceiptView(p) {
     url: assetUrl(p.payment_attachment_file),
     title: `Receipt — ${p.subscription_plan_name || p.subscription_plan_code || 'Payment'}`
   }
-  receiptZoom.value = 1
 }
 function closeReceiptView() {
   receiptView.value = { show: false, url: '', title: '' }
-  receiptZoom.value = 1
-}
-function zoomIn()    { receiptZoom.value = Math.min(ZOOM_MAX, +(receiptZoom.value + ZOOM_STEP).toFixed(2)) }
-function zoomOut()   { receiptZoom.value = Math.max(ZOOM_MIN, +(receiptZoom.value - ZOOM_STEP).toFixed(2)) }
-function zoomReset() { receiptZoom.value = 1 }
-function onWheelZoom(e) {
-  if (!receiptView.value.show) return
-  e.preventDefault()
-  if (e.deltaY < 0) zoomIn()
-  else zoomOut()
 }
 
 async function loadPaymentHistory() {
@@ -1205,60 +1191,11 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Receipt image preview -->
-    <Modal :show="receiptView.show" :title="receiptView.title" size="xl" @close="closeReceiptView">
-      <!-- Zoom toolbar -->
-      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div class="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1 shadow-sm">
-          <button type="button" class="btn-icon !h-7 !w-7" :disabled="receiptZoom <= ZOOM_MIN"
-                  title="Zoom out" @click="zoomOut">
-            <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="7"/>
-              <line x1="8" y1="11" x2="14" y2="11"/>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            </svg>
-          </button>
-          <div class="min-w-[3.5rem] px-2 text-center font-mono text-xs text-slate-700 dark:text-slate-200 select-none">
-            {{ Math.round(receiptZoom * 100) }}%
-          </div>
-          <button type="button" class="btn-icon !h-7 !w-7" :disabled="receiptZoom >= ZOOM_MAX"
-                  title="Zoom in" @click="zoomIn">
-            <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="7"/>
-              <line x1="8" y1="11" x2="14" y2="11"/>
-              <line x1="11" y1="8" x2="11" y2="14"/>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
-            </svg>
-          </button>
-          <div class="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" />
-          <button type="button" class="btn-icon !h-7 !w-7" :disabled="receiptZoom === 1"
-                  title="Reset zoom" @click="zoomReset">
-            <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="1 4 1 10 7 10"/>
-              <path d="M3.51 15a9 9 0 102.13-9.36L1 10"/>
-            </svg>
-          </button>
-        </div>
-        <div class="text-[10px] text-slate-500 dark:text-slate-400 dark:text-slate-500">Scroll wheel to zoom · drag scrollbars to pan</div>
-      </div>
-
-      <div class="max-h-[75vh] overflow-auto bg-slate-100 dark:bg-slate-800 rounded-lg"
-           @wheel="onWheelZoom">
-        <div class="flex min-h-[50vh] items-center justify-center p-2">
-          <img v-if="receiptView.url" :src="receiptView.url"
-               :style="{ zoom: receiptZoom, transition: 'zoom 120ms ease-out' }"
-               class="max-h-[70vh] w-auto object-contain select-none"
-               draggable="false"
-               alt="Payment receipt" />
-        </div>
-      </div>
-      <template #footer>
-        <a v-if="receiptView.url" :href="receiptView.url" target="_blank" rel="noopener"
-           class="btn-secondary !text-xs">Open original</a>
-        <button class="btn-primary" @click="closeReceiptView">Close</button>
-      </template>
-    </Modal>
+    <ReceiptViewerModal
+      :show="receiptView.show"
+      :url="receiptView.url"
+      :title="receiptView.title"
+      @update:show="(v) => (receiptView.show = v)"
+    />
   </div>
 </template>
