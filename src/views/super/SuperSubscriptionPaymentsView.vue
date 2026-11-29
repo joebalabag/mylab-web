@@ -783,8 +783,18 @@ const filtersSummary = computed(() => {
                 <div class="font-mono text-[10px] text-slate-500">{{ p.tenant_store_code || '' }}</div>
               </td>
               <td>
-                <div class="text-sm text-slate-800">{{ p.subscription_plan_name || p.subscription_plan_code || '—' }}</div>
-                <div class="font-mono text-[10px] text-slate-500">{{ p.subscription_plan_code }}</div>
+                <div class="flex items-start gap-1.5">
+                  <span class="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                        :class="p.payment_category === 'renewal'
+                                ? 'bg-slate-100 text-slate-700'
+                                : 'bg-brand-100 text-brand-700'">
+                    {{ p.payment_category === 'renewal' ? 'Renewal' : 'Change' }}
+                  </span>
+                  <div>
+                    <div class="text-sm text-slate-800">{{ p.subscription_plan_name || p.subscription_plan_code || '—' }}</div>
+                    <div class="font-mono text-[10px] text-slate-500">{{ p.subscription_plan_code }}</div>
+                  </div>
+                </div>
               </td>
               <td class="text-right font-semibold text-slate-800">
                 {{ p.amount_paid != null ? money(p.amount_paid) : '—' }}
@@ -973,8 +983,18 @@ const filtersSummary = computed(() => {
                 <div class="font-mono text-[10px] text-slate-500">{{ p.tenant_store_code || '' }}</div>
               </td>
               <td>
-                <div class="text-sm text-slate-800">{{ p.subscription_plan_name || p.subscription_plan_code || '—' }}</div>
-                <div class="font-mono text-[10px] text-slate-500">{{ p.subscription_plan_code }}</div>
+                <div class="flex items-start gap-1.5">
+                  <span class="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                        :class="p.payment_category === 'renewal'
+                                ? 'bg-slate-100 text-slate-700'
+                                : 'bg-brand-100 text-brand-700'">
+                    {{ p.payment_category === 'renewal' ? 'Renewal' : 'Change' }}
+                  </span>
+                  <div>
+                    <div class="text-sm text-slate-800">{{ p.subscription_plan_name || p.subscription_plan_code || '—' }}</div>
+                    <div class="font-mono text-[10px] text-slate-500">{{ p.subscription_plan_code }}</div>
+                  </div>
+                </div>
               </td>
               <td class="text-right font-semibold text-slate-800">
                 {{ p.amount_paid != null ? money(p.amount_paid) : '—' }}
@@ -1092,7 +1112,15 @@ const filtersSummary = computed(() => {
               </div>
             </div>
             <div class="rounded-lg border border-slate-100 bg-slate-50 p-3">
-              <div class="text-[10px] uppercase tracking-widest text-slate-500">Plan</div>
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-[10px] uppercase tracking-widest text-slate-500">Plan</div>
+                <span class="rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                      :class="detail.payment_category === 'renewal'
+                              ? 'bg-slate-100 text-slate-700'
+                              : 'bg-brand-100 text-brand-700'">
+                  {{ detail.payment_category === 'renewal' ? 'Renewal' : 'Change' }}
+                </span>
+              </div>
               <div class="mt-0.5 text-sm font-semibold text-slate-800">
                 {{ detail.subscription_plan_name || detail.subscription_plan_code || '—' }}
               </div>
@@ -1217,9 +1245,11 @@ const filtersSummary = computed(() => {
 
     <ConfirmDialog
       :show="confirmApprove.show"
-      title="Approve payment?"
+      :title="detail?.payment_category === 'renewal' ? 'Approve renewal?' : 'Approve payment?'"
       :message="detail
-        ? `Approving will activate the ${detail.subscription_plan_name || detail.subscription_plan_code || 'subscription'} plan for ${detail.tenant_display_name || tenantLabel(detail.tenant_uuid)}${approveStart ? ' starting ' + approveStart : ''}${approveEnd ? ' and expiring ' + approveEnd : ''}.`
+        ? (detail.payment_category === 'renewal'
+            ? `Approving will extend ${detail.tenant_display_name || tenantLabel(detail.tenant_uuid)}'s current ${detail.subscription_plan_name || detail.subscription_plan_code || 'subscription'} cycle by ${detail.subscription_days} day${Number(detail.subscription_days) === 1 ? '' : 's'}. No new subscription cycle will be created.`
+            : `Approving will activate the ${detail.subscription_plan_name || detail.subscription_plan_code || 'subscription'} plan for ${detail.tenant_display_name || tenantLabel(detail.tenant_uuid)}${approveStart ? ' starting ' + approveStart : ''}${approveEnd ? ' and expiring ' + approveEnd : ''}.`)
         : ''"
       confirm-text="Approve"
       :danger="false"
