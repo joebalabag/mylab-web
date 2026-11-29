@@ -142,17 +142,28 @@ const subscriptionCycles = computed(() => {
 
 /* ─── Renew modal ─── */
 const renewOpen = ref(false)
+const renewMode = ref('renew')   // 'renew' | 'change'
 function openRenew() {
   if (!canSubmitPayment.value) return
+  renewMode.value = 'renew'
+  renewOpen.value = true
+}
+function openChange() {
+  if (!canSubmitPayment.value) return
+  renewMode.value = 'change'
   renewOpen.value = true
 }
 async function onRenewSubmitted(detail) {
-  if (detail?.mode === 'paypal' && detail?.activationMode === 'immediate') {
+  if (detail?.mode === 'paypal' && detail?.activationMode === 'renewed') {
+    flash('Payment received — subscription extended.')
+  } else if (detail?.mode === 'paypal' && detail?.activationMode === 'immediate') {
     flash('Payment received — subscription activated.')
   } else if (detail?.mode === 'paypal' && detail?.activationMode === 'scheduled') {
     flash('Payment received — scheduled for your plan\'s expiry.')
   } else if (detail?.mode === 'receipt' && !detail?.conflict) {
-    flash('Payment submitted — pending platform review ✓')
+    flash(detail?.category === 'renewal'
+      ? 'Renewal submitted — pending platform review ✓'
+      : 'Payment submitted — pending platform review ✓')
   }
   await loadPaymentHistory()
   await loadSubscriptionHistory()
@@ -211,7 +222,9 @@ onMounted(async () => {
         :subscription-state="subscriptionState"
         :days-remaining="subscriptionDaysRemaining"
         :scheduled-cycle-exists="!!scheduledCycle"
+        :available-plan-count="availablePlans.length"
         @renew="openRenew"
+        @change="openChange"
       />
 
       <QueuedCycleBanner v-if="scheduledCycle" :cycle="scheduledCycle" />
@@ -249,7 +262,9 @@ onMounted(async () => {
 
     <RenewPaymentModal
       :show="renewOpen"
+      :mode="renewMode"
       :subscription="subscription"
+      :subscription-state="subscriptionState"
       :plans="availablePlans"
       :tenant-uuid="subscription.uuid || auth.tenantUuid || ''"
       :can-submit="canSubmitPayment"
