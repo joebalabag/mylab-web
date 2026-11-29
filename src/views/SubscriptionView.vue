@@ -93,7 +93,11 @@ async function loadPaymentHistory() {
   paymentsLoading.value = true
   paymentsError.value = ''
   try {
-    const res = await paymentsApi.listPayments({ tenant_uuid: subscription.value.uuid, page_size: 20 })
+    // page_size=50 covers almost all tenants in a single fetch so the client
+    // `pendingPayment` gate doesn't silently miss a pending row that sits past
+    // the first page. Backend still enforces one-pending-at-a-time; this just
+    // keeps the frontend hint in sync for heavy-history tenants.
+    const res = await paymentsApi.listPayments({ tenant_uuid: subscription.value.uuid, page_size: 50 })
     payments.value = Array.isArray(res?.results) ? res.results : []
   } catch (e) { paymentsError.value = e?.message || 'Failed to load payment history' }
   finally { paymentsLoading.value = false }

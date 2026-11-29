@@ -81,12 +81,33 @@ const rawSelectedPlan = computed(() =>
 // doesn't change the renewal cost. Duration and warn-days still come from
 // the catalog, so an admin tuning a plan's days_duration (e.g. 30 → 45)
 // is honored for renewals.
+//
+// Fallback for `mode='renew'`: if the plans list is empty (tenant token can't
+// hit the admin-only plans endpoint), synthesize a minimal plan object from
+// the tenant snapshot so the pill, PayPal copy, and outcome summary still
+// render instead of collapsing to a raw UUID input.
 const selectedPlan = computed(() => {
+  const s = props.subscription || {}
   const raw = rawSelectedPlan.value
-  if (!raw) return null
-  const isCurrent = raw.uuid && raw.uuid === props.subscription?.current_subscription_plan_uuid
+
+  if (!raw) {
+    if (props.mode === 'renew' && s.current_subscription_plan_uuid
+        && selectedPlanUuid.value === s.current_subscription_plan_uuid) {
+      return {
+        uuid: s.current_subscription_plan_uuid,
+        code: s.current_subscription_plan_code || '',
+        name: s.current_subscription_plan_name || 'Current plan',
+        price: Number(s.current_subscription_plan_amount) || 0,
+        days_duration: Number(s.current_subscription_days) || 0,
+        features: '',
+      }
+    }
+    return null
+  }
+
+  const isCurrent = raw.uuid && raw.uuid === s.current_subscription_plan_uuid
   if (!isCurrent) return raw
-  const amount = Number(props.subscription?.current_subscription_plan_amount)
+  const amount = Number(s.current_subscription_plan_amount)
   return {
     ...raw,
     price: amount > 0 ? amount : raw.price,
