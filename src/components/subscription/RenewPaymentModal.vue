@@ -75,20 +75,20 @@ const selectedPlanUuid = computed(() => renewForm.value.subscription_plan_uuid |
 const rawSelectedPlan = computed(() =>
   (props.plans || []).find(p => p.uuid === selectedPlanUuid.value) || null
 )
-// Grandfathered pricing: when the selected plan is the tenant's current plan,
-// use the tenant snapshot (amount, days, warn) rather than the catalog. This
-// prevents a mid-cycle plan-price bump from silently changing the renewal cost.
+// Grandfathered PRICE only: when the selected plan is the tenant's current
+// plan, use the tenant snapshot for `price` so a mid-cycle plan-price bump
+// doesn't change the renewal cost. Duration and warn-days still come from
+// the catalog, so an admin tuning a plan's days_duration (e.g. 30 → 45)
+// is honored for renewals.
 const selectedPlan = computed(() => {
   const raw = rawSelectedPlan.value
   if (!raw) return null
   const isCurrent = raw.uuid && raw.uuid === props.subscription?.current_subscription_plan_uuid
   if (!isCurrent) return raw
   const amount = Number(props.subscription?.current_subscription_plan_amount)
-  const days   = Number(props.subscription?.current_subscription_days)
   return {
     ...raw,
     price: amount > 0 ? amount : raw.price,
-    days_duration: days > 0 ? days : raw.days_duration,
   }
 })
 const planCount = computed(() => (props.plans || []).length)
