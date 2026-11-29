@@ -6,9 +6,10 @@ const props = defineProps({
   subscription:         { type: Object, default: () => ({}) },
   subscriptionState:    { type: String, required: true },   // 'none' | 'active' | 'expiring-soon' | 'expired'
   daysRemaining:        { type: Number, default: null },
-  scheduledCycleExists: { type: Boolean, default: false }
+  scheduledCycleExists: { type: Boolean, default: false },
+  availablePlanCount:   { type: Number, default: 0 }
 })
-const emit = defineEmits(['renew'])
+const emit = defineEmits(['renew', 'change'])
 
 const planName = computed(() => {
   const s = props.subscription || {}
@@ -48,27 +49,36 @@ const chip = computed(() => {
   }
 })
 
-const ctaLabel = computed(() => {
+const renewLabel = computed(() => {
   if (props.scheduledCycleExists) return 'Payment Queued'
   switch (props.subscriptionState) {
     case 'none':           return 'Contact Platform'
     case 'active':         return 'Renew Early'
-    case 'expiring-soon':  return 'Renew Now'
-    case 'expired':        return 'Pay to Reactivate'
+    case 'expiring-soon':  return 'Renew current plan'
+    case 'expired':        return 'Reactivate current plan'
     default:               return 'Renew'
   }
 })
 
-const ctaEnabled = computed(() => {
+const canRenew = computed(() => {
   if (props.scheduledCycleExists) return false
   return props.subscriptionState === 'expiring-soon' || props.subscriptionState === 'expired'
 })
 
-const ctaClass = computed(() => {
-  if (!ctaEnabled.value) return 'btn-secondary'
+const renewClass = computed(() => {
+  if (!canRenew.value) return 'btn-secondary'
   if (props.subscriptionState === 'expired') return 'btn-danger'
   return 'btn-primary'
 })
+
+// Change button is secondary, and only visible when the tenant has a plan,
+// isn't already-queued, and at least 2 plans exist to pick from.
+const showChange = computed(() =>
+  !props.scheduledCycleExists
+  && props.subscriptionState !== 'none'
+  && (props.subscriptionState === 'expiring-soon' || props.subscriptionState === 'expired')
+  && props.availablePlanCount >= 2
+)
 
 // Expected "opens on" date = expiry minus warn days.
 const opensOnDate = computed(() => {
@@ -152,14 +162,23 @@ const hint = computed(() => {
         </div>
       </div>
 
-      <div class="mt-5 flex flex-col items-center gap-1">
+      <div class="mt-5 flex flex-col items-center gap-2">
         <button type="button"
-                :class="ctaClass"
-                :disabled="!ctaEnabled"
-                :aria-disabled="!ctaEnabled"
+                v-if="subscriptionState !== 'none'"
+                :class="renewClass"
+                :disabled="!canRenew"
+                :aria-disabled="!canRenew"
                 @click="emit('renew')">
-          {{ ctaLabel }}
+          {{ renewLabel }}
         </button>
+
+        <button type="button"
+                v-if="showChange"
+                class="btn-ghost !text-xs"
+                @click="emit('change')">
+          Change subscription plan ▸
+        </button>
+
         <div v-if="hint"
              role="status"
              class="text-[11px] text-slate-500 dark:text-slate-400">
