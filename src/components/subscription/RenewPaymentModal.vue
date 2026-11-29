@@ -8,14 +8,22 @@ import * as paymentsApi from '../../api/tenantSubscriptionPayments'
 import * as aiExtractionApi from '../../api/aiExtraction'
 
 const props = defineProps({
-  show:           { type: Boolean, required: true },
-  subscription:   { type: Object,  required: true },
-  plans:          { type: Array,   default: () => [] },
-  tenantUuid:     { type: String,  default: '' },
-  canSubmit:      { type: Boolean, default: false },
-  scheduledCycle: { type: Object,  default: null }
+  show:              { type: Boolean, required: true },
+  mode:              { type: String,  default: 'change', validator: (v) => ['renew', 'change'].includes(v) },
+  subscription:      { type: Object,  required: true },
+  subscriptionState: { type: String,  default: 'active' },
+  plans:             { type: Array,   default: () => [] },
+  tenantUuid:        { type: String,  default: '' },
+  canSubmit:         { type: Boolean, default: false },
+  scheduledCycle:    { type: Object,  default: null }
 })
 const emit = defineEmits(['update:show', 'submitted'])
+
+const modalTitle = computed(() => {
+  if (props.mode === 'change') return 'Change subscription plan'
+  if (props.subscriptionState === 'expired') return 'Reactivate subscription'
+  return 'Renew subscription'
+})
 
 /* ─── Payment method presets ─── */
 const PAYMENT_METHODS = [
@@ -64,11 +72,28 @@ const extractionPayload = ref(null)
 
 /* ─── Plan selection ─── */
 const selectedPlanUuid = computed(() => renewForm.value.subscription_plan_uuid || '')
-const selectedPlan = computed(() =>
+const rawSelectedPlan = computed(() =>
   (props.plans || []).find(p => p.uuid === selectedPlanUuid.value) || null
 )
+// Grandfathered pricing: when the selected plan is the tenant's current plan,
+// use the tenant snapshot (amount, days, warn) rather than the catalog. This
+// prevents a mid-cycle plan-price bump from silently changing the renewal cost.
+const selectedPlan = computed(() => {
+  const raw = rawSelectedPlan.value
+  if (!raw) return null
+  const isCurrent = raw.uuid && raw.uuid === props.subscription?.current_subscription_plan_uuid
+  if (!isCurrent) return raw
+  const amount = Number(props.subscription?.current_subscription_plan_amount)
+  const days   = Number(props.subscription?.current_subscription_days)
+  return {
+    ...raw,
+    price: amount > 0 ? amount : raw.price,
+    days_duration: days > 0 ? days : raw.days_duration,
+  }
+})
 const planCount = computed(() => (props.plans || []).length)
-const canChangePlan = computed(() => planCount.value >= 2)
+// Renew mode locks the pill to the current plan — no [change] link ever.
+const canChangePlan = computed(() => props.mode === 'change' && planCount.value >= 2)
 
 const qrImageForPayment = computed(() =>
   (selectedPlan.value?.qrcode_for_payment ? assetUrl(selectedPlan.value.qrcode_for_payment) : '') ||
@@ -83,7 +108,13 @@ const featuresToList = (text) => String(text || '')
 function pickPlan(uuid) {
   renewForm.value.subscription_plan_uuid = uuid
   const plan = (props.plans || []).find(p => p.uuid === uuid)
-  const planPrice = Number(plan?.price) || 0
+  let planPrice = Number(plan?.price) || 0
+  // Grandfathered pre-fill: if this is the tenant's current plan, use their
+  // recorded amount regardless of catalog drift.
+  if (uuid && uuid === props.subscription?.current_subscription_plan_uuid) {
+    const grandfathered = Number(props.subscription?.current_subscription_plan_amount) || 0
+    if (grandfathered > 0) planPrice = grandfathered
+  }
   const current = Number(renewForm.value.amount_paid) || 0
   if (!current) renewForm.value.amount_paid = planPrice
   changingPlan.value = false
@@ -91,6 +122,22 @@ function pickPlan(uuid) {
 
 function initPlanSelection() {
   const list = props.plans || []
+  if (props.mode === 'renew') {
+    // Renew always targets the tenant's current plan, regardless of list size.
+    const current = props.subscription?.current_subscription_plan_uuid
+    if (!current) return
+    if (list.some(p => p.uuid === current)) {
+      pickPlan(current)
+      return
+    }
+    // Plan list didn't surface the current plan (e.g. tenant-token case).
+    // Set the uuid directly; pre-fill grandfathered amount.
+    renewForm.value.subscription_plan_uuid = current
+    const grandfathered = Number(props.subscription?.current_subscription_plan_amount) || 0
+    if (grandfathered > 0) renewForm.value.amount_paid = grandfathered
+    return
+  }
+  // 'change' mode: auto-select when single plan, else pre-select current.
   if (list.length === 1) {
     pickPlan(list[0].uuid)
     return
@@ -251,13 +298,17 @@ async function submitRenewal() {
       payment_datetime: fromDatetimeLocal(renewForm.value.payment_datetime),
       ai_extraction: extractionPayload.value || undefined
     }
-    await paymentsApi.uploadPayment(payload)
-    emit('submitted', { mode: 'receipt' })
+    if (props.mode === 'renew') {
+      await paymentsApi.uploadRenewal(payload)
+    } else {
+      await paymentsApi.uploadPayment(payload)
+    }
+    emit('submitted', { mode: 'receipt', category: props.mode === 'renew' ? 'renewal' : 'change' })
     emit('update:show', false)
   } catch (e) {
     const raw = e?.message || ''
     if (/scheduled subscription already exists/i.test(raw)) {
-      emit('submitted', { mode: 'receipt', conflict: 'scheduled-exists' })
+      emit('submitted', { mode: 'receipt', category: props.mode === 'renew' ? 'renewal' : 'change', conflict: 'scheduled-exists' })
       renewError.value = 'You already have a subscription queued. Wait until that cycle nears its expiry before submitting another payment.'
     } else {
       renewError.value = raw || 'Failed to submit payment'
@@ -310,7 +361,10 @@ async function renderPaypalButton() {
     async createOrder() {
       setPaypalStatus('Opening PayPal…', 'slate')
       try {
-        const res = await paymentsApi.paypalCreateOrder({
+        const call = props.mode === 'renew'
+          ? paymentsApi.paypalCreateRenewalOrder
+          : paymentsApi.paypalCreateOrder
+        const res = await call({
           tenant_uuid: props.tenantUuid || undefined,
           subscription_plan_uuid: planUuid
         })
@@ -330,18 +384,20 @@ async function renderPaypalButton() {
           order_id: data.orderID
         })
         const mode = res?.activation_mode || res?.data?.activation_mode
-        const msg = mode === 'immediate'
-          ? 'Payment received — subscription activated.'
-          : mode === 'scheduled'
-            ? 'Payment received — subscription scheduled to activate on your current plan\'s expiry.'
-            : 'Payment already processed.'
+        const msg = mode === 'renewed'
+          ? 'Payment received — subscription extended.'
+          : mode === 'immediate'
+            ? 'Payment received — subscription activated.'
+            : mode === 'scheduled'
+              ? 'Payment received — subscription scheduled to activate on your current plan\'s expiry.'
+              : 'Payment already processed.'
         setPaypalStatus(msg, 'emerald')
-        emit('submitted', { mode: 'paypal', activationMode: mode })
+        emit('submitted', { mode: 'paypal', category: props.mode === 'renew' ? 'renewal' : 'change', activationMode: mode })
         emit('update:show', false)
       } catch (e) {
         const raw = e?.message || ''
         if (/scheduled subscription already exists/i.test(raw)) {
-          emit('submitted', { mode: 'paypal', conflict: 'scheduled-exists' })
+          emit('submitted', { mode: 'paypal', category: props.mode === 'renew' ? 'renewal' : 'change', conflict: 'scheduled-exists' })
           setPaypalStatus('You already have a subscription queued. No need to pay again yet.', 'rose')
         } else {
           setPaypalStatus(raw || `Capture failed. If PayPal charged you, contact support with the order id: ${data.orderID}`, 'rose')
@@ -395,7 +451,7 @@ function close() { emit('update:show', false) }
 </script>
 
 <template>
-  <Modal :show="show" title="Renew Subscription" size="xl" @close="close">
+  <Modal :show="show" :title="modalTitle" size="xl" @close="close">
     <!-- Ineligible fallback -->
     <div v-if="!canSubmit" class="rounded-md border px-3 py-3 text-sm"
          :class="scheduledCycle
@@ -427,6 +483,7 @@ function close() { emit('update:show', false) }
           <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">{{ selectedPlan.name }}</span>
           <span class="text-xs text-slate-600 dark:text-slate-300">
             {{ money(selectedPlan.price) }} / {{ selectedPlan.days_duration }} day{{ selectedPlan.days_duration === 1 ? '' : 's' }}
+            <span v-if="mode === 'renew'" class="ml-1 text-[10px] text-slate-500 dark:text-slate-400">(your current rate)</span>
           </span>
           <button v-if="canChangePlan"
                   type="button"
@@ -434,7 +491,17 @@ function close() { emit('update:show', false) }
                   @click="changingPlan = !changingPlan">
             {{ changingPlan ? 'Done' : 'Change ▸' }}
           </button>
-          <span v-else class="ml-auto text-[11px] text-slate-500 dark:text-slate-400">(only plan available)</span>
+          <span v-else-if="mode === 'change'" class="ml-auto text-[11px] text-slate-500 dark:text-slate-400">(only plan available)</span>
+        </div>
+
+        <!-- Outcome summary — one line, mode-aware. -->
+        <div v-if="selectedPlan && mode === 'renew'" class="mt-2 text-xs text-slate-600 dark:text-slate-300">
+          Your subscription will be extended by
+          <b>{{ selectedPlan.days_duration }} day{{ selectedPlan.days_duration === 1 ? '' : 's' }}</b>
+          at <b>{{ money(selectedPlan.price) }}</b>.
+        </div>
+        <div v-else-if="selectedPlan && mode === 'change'" class="mt-2 text-xs text-slate-600 dark:text-slate-300">
+          A new subscription cycle will be created when the payment is approved.
         </div>
 
         <div v-else class="mt-1">
