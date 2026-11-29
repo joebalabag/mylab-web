@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useTenantStore } from '../stores/tenant'
 import { useAuthStore } from '../stores/auth'
 import { usePlansStore } from '../stores/plans'
@@ -175,9 +175,6 @@ onMounted(async () => {
   loadAvailablePlans()
   loadPaymentHistory()
   loadSubscriptionHistory()
-})
-watch(() => subscription.value.current_subscription_plan_uuid, () => {
-  // Nothing extra — HeroStatusCard reads the computed states directly.
 })
 </script>
 
