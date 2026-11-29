@@ -46,3 +46,4 @@ export const getArrangementsReport  = (f) => api.get('/reports/arrangements',   
 export const getTestVolumeReport    = (f) => api.get('/reports/test-analytics/volume',    { query: withRange(f) })
 export const getTestCategoriesReport= (f) => api.get('/reports/test-analytics/categories',{ query: withRange(f) })
 export const getTestTATReport       = (f) => api.get('/reports/test-analytics/tat',       { query: withRange(f) })
+export const getCensusReport        = (f) => api.get('/reports/census',                   { query: withRange(f) })
