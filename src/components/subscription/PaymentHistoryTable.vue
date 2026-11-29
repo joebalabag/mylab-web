@@ -33,8 +33,18 @@ defineEmits(['view-receipt'])
         <tr v-for="p in payments" :key="p.uuid">
           <td class="text-xs text-slate-600 dark:text-slate-300">{{ formatDateTime(p.created_at) }}</td>
           <td>
-            <div class="font-semibold text-slate-800 dark:text-slate-100">{{ p.subscription_plan_name || p.subscription_plan_code || '—' }}</div>
-            <div class="text-[10px] text-slate-500 dark:text-slate-400 font-mono">{{ p.subscription_plan_code }}</div>
+            <div class="flex items-start gap-1.5">
+              <span class="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                    :class="p.payment_category === 'renewal'
+                            ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            : 'bg-brand-100 text-brand-700 dark:bg-brand-900/60 dark:text-brand-200'">
+                {{ p.payment_category === 'renewal' ? 'Renewal' : 'Change' }}
+              </span>
+              <div>
+                <div class="font-semibold text-slate-800 dark:text-slate-100">{{ p.subscription_plan_name || p.subscription_plan_code || '—' }}</div>
+                <div class="text-[10px] text-slate-500 dark:text-slate-400 font-mono">{{ p.subscription_plan_code }}</div>
+              </div>
+            </div>
           </td>
           <td class="text-right text-slate-700 dark:text-slate-200">{{ money(p.subscription_plan_amount) }}</td>
           <td class="text-right font-semibold text-slate-800 dark:text-slate-100">
