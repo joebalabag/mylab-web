@@ -62,9 +62,13 @@ const subscriptionState = computed(() => {
   if (warn && remain <= warn) return 'expiring-soon'
   return 'active'
 })
+const pendingPayment = computed(() =>
+  payments.value.find(p => (p.payment_status || '').toLowerCase() === 'pending') || null
+)
 const canSubmitPayment = computed(() =>
   (subscriptionState.value === 'expiring-soon' || subscriptionState.value === 'expired')
   && !scheduledCycle.value
+  && !pendingPayment.value
 )
 
 /* ─── Plan list ─── */
@@ -222,6 +226,7 @@ onMounted(async () => {
         :subscription-state="subscriptionState"
         :days-remaining="subscriptionDaysRemaining"
         :scheduled-cycle-exists="!!scheduledCycle"
+        :pending-payment-exists="!!pendingPayment"
         :available-plan-count="availablePlans.length"
         @renew="openRenew"
         @change="openChange"
@@ -269,6 +274,7 @@ onMounted(async () => {
       :tenant-uuid="subscription.uuid || auth.tenantUuid || ''"
       :can-submit="canSubmitPayment"
       :scheduled-cycle="scheduledCycle"
+      :pending-payment="pendingPayment"
       @update:show="(v) => (renewOpen = v)"
       @submitted="onRenewSubmitted"
     />

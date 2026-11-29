@@ -7,6 +7,7 @@ const props = defineProps({
   subscriptionState:    { type: String, required: true },   // 'none' | 'active' | 'expiring-soon' | 'expired'
   daysRemaining:        { type: Number, default: null },
   scheduledCycleExists: { type: Boolean, default: false },
+  pendingPaymentExists: { type: Boolean, default: false },
   availablePlanCount:   { type: Number, default: 0 }
 })
 const emit = defineEmits(['renew', 'change'])
@@ -51,6 +52,7 @@ const chip = computed(() => {
 
 const renewLabel = computed(() => {
   if (props.scheduledCycleExists) return 'Payment Queued'
+  if (props.pendingPaymentExists) return 'Payment Pending Review'
   switch (props.subscriptionState) {
     case 'none':           return 'Contact Platform'
     case 'active':         return 'Renew Early'
@@ -62,6 +64,7 @@ const renewLabel = computed(() => {
 
 const canRenew = computed(() => {
   if (props.scheduledCycleExists) return false
+  if (props.pendingPaymentExists) return false
   return props.subscriptionState === 'expiring-soon' || props.subscriptionState === 'expired'
 })
 
@@ -72,9 +75,11 @@ const renewClass = computed(() => {
 })
 
 // Change button is secondary, and only visible when the tenant has a plan,
-// isn't already-queued, and at least 2 plans exist to pick from.
+// isn't already-queued, isn't blocked by a pending payment, and at least 2
+// plans exist to pick from.
 const showChange = computed(() =>
   !props.scheduledCycleExists
+  && !props.pendingPaymentExists
   && props.subscriptionState !== 'none'
   && (props.subscriptionState === 'expiring-soon' || props.subscriptionState === 'expired')
   && props.availablePlanCount >= 2
@@ -92,6 +97,9 @@ const opensOnDate = computed(() => {
 const hint = computed(() => {
   if (props.scheduledCycleExists) {
     return `✓ Next cycle paid — activates when the current plan expires.`
+  }
+  if (props.pendingPaymentExists) {
+    return '⏳ A payment is awaiting platform review. Contact support to void it if you need to resubmit.'
   }
   if (props.subscriptionState === 'none') {
     return 'ⓘ Awaiting plan assignment.'

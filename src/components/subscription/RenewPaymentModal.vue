@@ -15,7 +15,8 @@ const props = defineProps({
   plans:             { type: Array,   default: () => [] },
   tenantUuid:        { type: String,  default: '' },
   canSubmit:         { type: Boolean, default: false },
-  scheduledCycle:    { type: Object,  default: null }
+  scheduledCycle:    { type: Object,  default: null },
+  pendingPayment:    { type: Object,  default: null }
 })
 const emit = defineEmits(['update:show', 'submitted'])
 
@@ -452,16 +453,28 @@ function close() { emit('update:show', false) }
 
 <template>
   <Modal :show="show" :title="modalTitle" size="xl" @close="close">
-    <!-- Ineligible fallback -->
+    <!-- Ineligible fallback — priority: scheduled > pending > renewal-window -->
     <div v-if="!canSubmit" class="rounded-md border px-3 py-3 text-sm"
          :class="scheduledCycle
                  ? 'border-brand-200 bg-brand-50 text-brand-900 dark:border-brand-900/50 dark:bg-brand-900/20 dark:text-brand-100'
-                 : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'">
+                 : pendingPayment
+                   ? 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/50 dark:bg-amber-900/20 dark:text-amber-100'
+                   : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'">
       <div v-if="scheduledCycle">
         <div class="font-semibold">Next subscription already queued</div>
         <div class="mt-0.5">
           <b>{{ scheduledCycle.subscription_plan_name || scheduledCycle.subscription_plan_code || 'Your next plan' }}</b>
           will activate when your current plan expires. You've already paid — no further action needed.
+        </div>
+      </div>
+      <div v-else-if="pendingPayment">
+        <div class="font-semibold">Payment awaiting review</div>
+        <div class="mt-0.5">
+          You submitted
+          <b>{{ money(pendingPayment.amount_paid) }}</b>
+          for <b>{{ pendingPayment.subscription_plan_name || pendingPayment.subscription_plan_code || 'your plan' }}</b>
+          on <b>{{ pendingPayment.created_at ? new Date(pendingPayment.created_at).toLocaleString() : 'this account' }}</b>.
+          Wait for platform review, or contact support to void it before submitting another.
         </div>
       </div>
       <div v-else>
