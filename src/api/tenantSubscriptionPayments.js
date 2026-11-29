@@ -44,6 +44,19 @@ export function uploadPayment(payload) {
   return api.post('/tenant-subscription-payment/upload', body)
 }
 
+// Same payload shape as uploadPayment, but hits the renewal endpoint — the
+// server stamps payment_category='renewal' and freezes commercial fields
+// (amount, days, warn-days) from the tenant snapshot so a mid-cycle plan-price
+// bump never changes an existing tenant's renewal cost.
+export function uploadRenewal(payload) {
+  const body = {}
+  for (const [k, v] of Object.entries(payload || {})) {
+    if (v === undefined || v === null || v === '') continue
+    body[k] = v
+  }
+  return api.post('/tenant-subscription-payment/renewal', body)
+}
+
 // Admin only.
 // opts: { subscription_start?, subscription_end? } — ISO date strings, both
 // optional. Providing either triggers the admin-override path on the backend
@@ -79,6 +92,14 @@ export function paypalCreateOrder({ tenant_uuid, subscription_plan_uuid }) {
   const body = { subscription_plan_uuid }
   if (tenant_uuid) body.tenant_uuid = tenant_uuid
   return api.post('/tenant-subscription-payment/paypal/create-order', body)
+}
+
+// Renewal variant — server uses the tenant's grandfathered plan amount for the
+// PayPal charge, not the plan catalog's current price.
+export function paypalCreateRenewalOrder({ tenant_uuid, subscription_plan_uuid }) {
+  const body = { subscription_plan_uuid }
+  if (tenant_uuid) body.tenant_uuid = tenant_uuid
+  return api.post('/tenant-subscription-payment/paypal/renewal/create-order', body)
 }
 
 // Capture the order after the shopper approves in the PayPal popup. Idempotent

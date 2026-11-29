@@ -68,9 +68,19 @@ const isExpired = computed(() => {
 //       backend has explicitly said "no more" so we honor it on every route.
 // Case (b) covers scenarios where the cached snapshot is stale (renewal
 // window boundary, another tab renewed, etc.) — the backend is always right.
+//
+// Exception: never block the Subscription page itself. The user needs it open
+// to review payments and submit a renewal — blocking it strands expired
+// tenants with no path forward.
+const isOnSubscription = computed(() => route.name === 'subscription')
 const shouldBlock = computed(() =>
-  guard.forcedExpired || (isExpired.value && isBlockedRoute.value)
+  !isOnSubscription.value
+  && (guard.forcedExpired || (isExpired.value && isBlockedRoute.value))
 )
+
+function goSubscription() {
+  window.location.href = '/subscription'
+}
 </script>
 
 <template>
@@ -114,14 +124,19 @@ const shouldBlock = computed(() =>
       </div>
     </div>
     <template #footer>
+      <button class="btn-secondary" @click="logout">
+        Log out
+      </button>
       <button v-if="!isCashier"
               class="btn-secondary"
               title="Temporary — bypass the block and open the Dashboard"
               @click="goDashboard">
         Go to Dashboard
       </button>
-      <button class="btn-primary" @click="logout">
-        Log out
+      <button v-if="!isCashier"
+              class="btn-primary"
+              @click="goSubscription">
+        Renew subscription ▸
       </button>
     </template>
   </Modal>

@@ -585,6 +585,106 @@ const approveEnd   = ref('')
 const confirmApprove = ref({ show: false })
 const acting = ref(false)
 
+// Preview what applyApprovedPayment will do to the tenant's subscription if
+// this `detail` payment is approved with the current approveStart/approveEnd
+// overrides. Mirrors the backend logic so the super-admin sees the exact
+// before/after in the approval modal.
+const approvePreview = computed(() => {
+  const p = detail.value
+  if (!p) return null
+  const tenant = tenantsByUuid.value[p.tenant_uuid] || null
+  const now = new Date()
+  const curExpiry = tenant?.current_subscription_expiry
+    ? new Date(String(tenant.current_subscription_expiry).replace(' ', 'T'))
+    : null
+  const curStart = tenant?.current_subscription_start
+    ? new Date(String(tenant.current_subscription_start).replace(' ', 'T'))
+    : null
+  const hasActive = !!curExpiry && !isNaN(curExpiry.getTime()) && curExpiry > now
+  const days = Number(p.subscription_days) || 0
+
+  // Renewal — grandfathered extension in place.
+  if (p.payment_category === 'renewal') {
+    const baseMs = (curExpiry && curExpiry.getTime() > now.getTime())
+      ? curExpiry.getTime()
+      : now.getTime()
+    const end = new Date(baseMs)
+    end.setDate(end.getDate() + days)
+    return {
+      mode: 'renewed',
+      current: { plan_name: p.subscription_plan_name, start: curStart, expiry: curExpiry },
+      next:    { plan_name: p.subscription_plan_name, start: curStart || now, expiry: end },
+      extendDays: days,
+      note: curExpiry && curExpiry.getTime() > now.getTime()
+        ? `Current expiry will be pushed back by ${days} day${days === 1 ? '' : 's'}. No new history row.`
+        : `Service will be reactivated for ${days} day${days === 1 ? '' : 's'} starting today. No new history row.`,
+    }
+  }
+
+  // Change — override path.
+  const hasOverride = !!(approveStart.value || approveEnd.value)
+  if (hasOverride) {
+    const start = approveStart.value
+      ? new Date(approveStart.value)
+      : (hasActive ? curExpiry : now)
+    let end
+    if (approveEnd.value) {
+      end = new Date(approveEnd.value)
+    } else {
+      end = new Date(start)
+      end.setDate(end.getDate() + days)
+    }
+    const mode = start.getTime() > now.getTime() ? 'scheduled' : 'immediate'
+    return {
+      mode,
+      current: hasActive
+        ? { plan_name: tenant?.current_subscription_plan_name || null, start: curStart, expiry: curExpiry }
+        : null,
+      next: { plan_name: p.subscription_plan_name, start, expiry: end },
+      extendDays: Math.round((end.getTime() - start.getTime()) / 86_400_000),
+      note: `Admin override: ${mode === 'scheduled' ? 'scheduled to activate on ' + start.toLocaleDateString() : 'activates immediately'}.`,
+    }
+  }
+
+  // Change — no active plan (immediate).
+  if (!hasActive) {
+    const start = now
+    const end = new Date(start)
+    end.setDate(end.getDate() + days)
+    return {
+      mode: 'immediate',
+      current: null,
+      next: { plan_name: p.subscription_plan_name, start, expiry: end },
+      extendDays: days,
+      note: 'No active plan — new cycle will activate today.',
+    }
+  }
+
+  // Change — near expiry (≤5 days) → scheduled.
+  const daysToExpiry = Math.ceil((curExpiry.getTime() - now.getTime()) / 86_400_000)
+  if (daysToExpiry <= 5) {
+    const start = curExpiry
+    const end = new Date(start)
+    end.setDate(end.getDate() + days)
+    return {
+      mode: 'scheduled',
+      current: { plan_name: tenant?.current_subscription_plan_name || null, start: curStart, expiry: curExpiry },
+      next: { plan_name: p.subscription_plan_name, start, expiry: end },
+      extendDays: days,
+      note: `Current plan has ${daysToExpiry} day${daysToExpiry === 1 ? '' : 's'} left; new cycle will be scheduled to activate at expiry.`,
+    }
+  }
+
+  // Change — far from expiry → auto-approve blocked (admin should override).
+  return {
+    mode: 'blocked',
+    current: { plan_name: tenant?.current_subscription_plan_name || null, start: curStart, expiry: curExpiry },
+    next: null,
+    extendDays: 0,
+    note: `Current plan still has ${daysToExpiry} day${daysToExpiry === 1 ? '' : 's'} remaining; the backend will reject auto-approval. Set an override start/end above to force approval.`,
+  }
+})
+
 function askApprove() {
   if (approveStart.value && approveEnd.value && approveEnd.value <= approveStart.value) {
     flash('New expiry must be after the subscription start date.', 'rose')
@@ -783,8 +883,18 @@ const filtersSummary = computed(() => {
                 <div class="font-mono text-[10px] text-slate-500">{{ p.tenant_store_code || '' }}</div>
               </td>
               <td>
-                <div class="text-sm text-slate-800">{{ p.subscription_plan_name || p.subscription_plan_code || '—' }}</div>
-                <div class="font-mono text-[10px] text-slate-500">{{ p.subscription_plan_code }}</div>
+                <div class="flex items-start gap-1.5">
+                  <span class="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                        :class="p.payment_category === 'renewal'
+                                ? 'bg-slate-100 text-slate-700'
+                                : 'bg-brand-100 text-brand-700'">
+                    {{ p.payment_category === 'renewal' ? 'Renewal' : 'Change' }}
+                  </span>
+                  <div>
+                    <div class="text-sm text-slate-800">{{ p.subscription_plan_name || p.subscription_plan_code || '—' }}</div>
+                    <div class="font-mono text-[10px] text-slate-500">{{ p.subscription_plan_code }}</div>
+                  </div>
+                </div>
               </td>
               <td class="text-right font-semibold text-slate-800">
                 {{ p.amount_paid != null ? money(p.amount_paid) : '—' }}
@@ -973,8 +1083,18 @@ const filtersSummary = computed(() => {
                 <div class="font-mono text-[10px] text-slate-500">{{ p.tenant_store_code || '' }}</div>
               </td>
               <td>
-                <div class="text-sm text-slate-800">{{ p.subscription_plan_name || p.subscription_plan_code || '—' }}</div>
-                <div class="font-mono text-[10px] text-slate-500">{{ p.subscription_plan_code }}</div>
+                <div class="flex items-start gap-1.5">
+                  <span class="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                        :class="p.payment_category === 'renewal'
+                                ? 'bg-slate-100 text-slate-700'
+                                : 'bg-brand-100 text-brand-700'">
+                    {{ p.payment_category === 'renewal' ? 'Renewal' : 'Change' }}
+                  </span>
+                  <div>
+                    <div class="text-sm text-slate-800">{{ p.subscription_plan_name || p.subscription_plan_code || '—' }}</div>
+                    <div class="font-mono text-[10px] text-slate-500">{{ p.subscription_plan_code }}</div>
+                  </div>
+                </div>
               </td>
               <td class="text-right font-semibold text-slate-800">
                 {{ p.amount_paid != null ? money(p.amount_paid) : '—' }}
@@ -1092,7 +1212,15 @@ const filtersSummary = computed(() => {
               </div>
             </div>
             <div class="rounded-lg border border-slate-100 bg-slate-50 p-3">
-              <div class="text-[10px] uppercase tracking-widest text-slate-500">Plan</div>
+              <div class="flex items-center justify-between gap-2">
+                <div class="text-[10px] uppercase tracking-widest text-slate-500">Plan</div>
+                <span class="rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider"
+                      :class="detail.payment_category === 'renewal'
+                              ? 'bg-slate-100 text-slate-700'
+                              : 'bg-brand-100 text-brand-700'">
+                  {{ detail.payment_category === 'renewal' ? 'Renewal' : 'Change' }}
+                </span>
+              </div>
               <div class="mt-0.5 text-sm font-semibold text-slate-800">
                 {{ detail.subscription_plan_name || detail.subscription_plan_code || '—' }}
               </div>
@@ -1215,17 +1343,85 @@ const filtersSummary = computed(() => {
       </template>
     </Modal>
 
-    <ConfirmDialog
+    <Modal
       :show="confirmApprove.show"
-      title="Approve payment?"
-      :message="detail
-        ? `Approving will activate the ${detail.subscription_plan_name || detail.subscription_plan_code || 'subscription'} plan for ${detail.tenant_display_name || tenantLabel(detail.tenant_uuid)}${approveStart ? ' starting ' + approveStart : ''}${approveEnd ? ' and expiring ' + approveEnd : ''}.`
-        : ''"
-      confirm-text="Approve"
-      :danger="false"
+      :title="detail?.payment_category === 'renewal' ? 'Approve renewal?' : 'Approve payment?'"
+      size="md"
       @close="confirmApprove = { show: false }"
-      @confirm="doApprove"
-    />
+    >
+      <div v-if="detail && approvePreview" class="space-y-4">
+        <!-- Tenant + payment summary -->
+        <div class="rounded-lg border border-slate-100 bg-slate-50 p-3 text-sm">
+          <div class="font-semibold text-slate-800">
+            {{ detail.tenant_display_name || tenantLabel(detail.tenant_uuid) }}
+          </div>
+          <div class="mt-0.5 text-xs text-slate-600">
+            {{ detail.subscription_plan_name || detail.subscription_plan_code || 'Subscription plan' }}
+            <span v-if="detail.subscription_plan_amount != null"> · {{ money(detail.subscription_plan_amount) }}</span>
+            <span v-if="detail.subscription_days"> · {{ detail.subscription_days }} day{{ Number(detail.subscription_days) === 1 ? '' : 's' }}</span>
+          </div>
+        </div>
+
+        <!-- Mode badge -->
+        <div class="flex items-center gap-2">
+          <span v-if="approvePreview.mode === 'renewed'"       class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-700">Renewal</span>
+          <span v-else-if="approvePreview.mode === 'immediate'" class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">Immediate</span>
+          <span v-else-if="approvePreview.mode === 'scheduled'" class="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-700">Scheduled</span>
+          <span v-else-if="approvePreview.mode === 'blocked'"   class="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-700">Blocked</span>
+          <span class="text-xs text-slate-600">{{ approvePreview.note }}</span>
+        </div>
+
+        <!-- Before / after -->
+        <div class="grid grid-cols-2 gap-3">
+          <div class="rounded-lg border border-slate-200 bg-white p-3">
+            <div class="text-[10px] uppercase tracking-widest text-slate-500">Current</div>
+            <template v-if="approvePreview.current">
+              <div class="mt-0.5 text-sm font-semibold text-slate-800">
+                {{ approvePreview.current.plan_name || '—' }}
+              </div>
+              <div class="mt-1 text-[11px] text-slate-600">
+                <div v-if="approvePreview.current.start">Started: <b>{{ formatDate(approvePreview.current.start.toISOString()) }}</b></div>
+                <div v-if="approvePreview.current.expiry">Expires: <b>{{ formatDate(approvePreview.current.expiry.toISOString()) }}</b></div>
+              </div>
+            </template>
+            <div v-else class="mt-0.5 text-sm text-slate-500">No active plan</div>
+          </div>
+
+          <div class="rounded-lg border p-3"
+               :class="approvePreview.mode === 'blocked' ? 'border-rose-200 bg-rose-50' : 'border-emerald-200 bg-emerald-50'">
+            <div class="text-[10px] uppercase tracking-widest"
+                 :class="approvePreview.mode === 'blocked' ? 'text-rose-700' : 'text-emerald-700'">
+              After approval
+            </div>
+            <template v-if="approvePreview.next">
+              <div class="mt-0.5 text-sm font-semibold text-slate-800">
+                {{ approvePreview.next.plan_name || '—' }}
+              </div>
+              <div class="mt-1 text-[11px] text-slate-700">
+                <div v-if="approvePreview.next.start">Starts: <b>{{ formatDate(approvePreview.next.start.toISOString()) }}</b></div>
+                <div v-if="approvePreview.next.expiry">Expires: <b>{{ formatDate(approvePreview.next.expiry.toISOString()) }}</b></div>
+                <div v-if="approvePreview.extendDays > 0" class="mt-0.5 text-emerald-700">
+                  +{{ approvePreview.extendDays }} day{{ approvePreview.extendDays === 1 ? '' : 's' }}
+                </div>
+              </div>
+            </template>
+            <div v-else class="mt-0.5 text-sm text-rose-700">
+              Cannot auto-approve
+            </div>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <button class="btn-secondary" :disabled="acting" @click="confirmApprove = { show: false }">Cancel</button>
+        <button class="btn-primary"
+                :disabled="acting || approvePreview?.mode === 'blocked'"
+                @click="doApprove">
+          {{ acting
+             ? 'Approving…'
+             : (detail?.payment_category === 'renewal' ? 'Approve renewal' : 'Approve payment') }}
+        </button>
+      </template>
+    </Modal>
     <ConfirmDialog
       :show="confirmReject.show"
       title="Reject payment?"
