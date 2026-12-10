@@ -96,11 +96,16 @@ watch(open, (v) => {
 <template>
   <div ref="rootEl" class="relative">
     <!-- Trigger pill (chips + "+" affordance) -->
-    <button type="button"
-            class="input flex min-h-[2.5rem] w-full flex-wrap items-center gap-1 text-left"
-            :class="disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'"
-            :disabled="disabled"
-            @click="openDropdown">
+    <div role="button"
+         class="input flex min-h-[2.5rem] w-full flex-wrap items-center gap-1 text-left"
+         :class="disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'"
+         :tabindex="disabled ? -1 : 0"
+         :aria-disabled="disabled"
+         aria-haspopup="listbox"
+         :aria-expanded="open"
+         @click="openDropdown"
+         @keydown.enter.prevent="openDropdown"
+         @keydown.space.prevent="openDropdown">
       <span v-if="!modelValue.length" class="text-slate-400">{{ placeholder }}</span>
       <span v-for="uuid in modelValue" :key="uuid"
             class="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-semibold text-indigo-800">
@@ -109,13 +114,16 @@ watch(open, (v) => {
            || uuid.slice(0, 8) + '…' }}
         <button type="button" class="ml-0.5 text-indigo-600 hover:text-indigo-900"
                 :disabled="disabled"
-                @click.stop="removeChip(uuid)" aria-label="Remove">×</button>
+                :aria-label="`Remove ${tenantsByUuid.get(uuid)?.display_name || tenantsByUuid.get(uuid)?.store_code || uuid.slice(0, 8)}`"
+                @click.stop="removeChip(uuid)">×</button>
       </span>
       <span v-if="!disabled" class="ml-auto text-slate-400">▾</span>
-    </button>
+    </div>
 
     <!-- Dropdown -->
     <div v-if="open"
+         role="listbox"
+         aria-label="Tenants"
          class="absolute left-0 right-0 z-30 mt-1 max-h-72 overflow-auto rounded-md border border-slate-200 bg-white shadow-lg">
       <div class="sticky top-0 border-b border-slate-100 bg-white p-2">
         <input ref="inputEl" v-model="query" type="text"
