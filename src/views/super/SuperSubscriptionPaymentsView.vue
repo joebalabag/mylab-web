@@ -8,6 +8,7 @@ import Modal from '../../components/Modal.vue'
 import ConfirmDialog from '../../components/ConfirmDialog.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import SkeletonRows from '../../components/SkeletonRows.vue'
+import TenantMultiSelect from '../../components/subscription/TenantMultiSelect.vue'
 import { assetUrl } from '../../api/client'
 import { money, formatDate, formatDateTime } from '../../utils/format'
 
@@ -216,9 +217,8 @@ const recordError    = ref('')
 
 function emptyRecordForm() {
   return {
-    tenant_uuid: '',
     subscription_plan_uuid: '',
-    amount_paid: '',
+    total_amount_paid: '',
     payment_reference_number: '',
     payee_account_number: '',
     payment_method: 'ewallet',
@@ -228,20 +228,23 @@ function emptyRecordForm() {
 }
 const recordForm = ref(emptyRecordForm())
 
-// Optional manual overrides on the chained auto-approve. Each is independently
-// toggleable. Providing either triggers the admin-override path on the backend:
-// it bypasses the >5-days-remaining block and (for subscription_end) overrides
-// plan.days_duration as a hard override.
-const overrideStartEnabled = ref(false)
-const overrideStartDate    = ref('')
-const overrideEndEnabled   = ref(false)
-const overrideEndDate      = ref('')
+// Multi-tenant state. N=1 is the degenerate case: allocations is a 1-element
+// array, Zone 2 (per-tenant table) stays hidden, overrides live in Zone 1
+// exactly as they did before.
+const selectedTenants    = ref([])      // string[] of tenant uuids, in admin's pick order
+const allocations        = ref([])      // Array<{ tenant_uuid, amount_paid, override_enabled, subscription_start, subscription_end }>
+const splitIsCustom      = ref(false)   // flipped by any manual edit in Zone 2
+const totalIsDirty       = ref(false)   // flipped when admin edits total manually
+const blockingTenantUuid = ref('')      // highlights a row after a server error
 
-function resetRecordOverrides() {
-  overrideStartEnabled.value = false
-  overrideStartDate.value    = ''
-  overrideEndEnabled.value   = false
-  overrideEndDate.value      = ''
+function emptyAllocation(tenant_uuid) {
+  return {
+    tenant_uuid,
+    amount_paid: 0,
+    override_enabled: false,
+    subscription_start: '',
+    subscription_end: '',
+  }
 }
 
 // Receipt + AI extraction state. Mirrors the pattern in SubscriptionView.vue.
@@ -256,7 +259,11 @@ const recordExtractionPayload = ref(null)
 
 function openRecord() {
   recordForm.value = emptyRecordForm()
-  resetRecordOverrides()
+  selectedTenants.value = []
+  allocations.value = []
+  splitIsCustom.value = false
+  totalIsDirty.value = false
+  blockingTenantUuid.value = ''
   recordError.value = ''
   discardRecordReceiptPick()
   recordShow.value = true
@@ -265,7 +272,11 @@ function closeRecord() {
   recordShow.value = false
   recordError.value = ''
   recordForm.value = emptyRecordForm()
-  resetRecordOverrides()
+  selectedTenants.value = []
+  allocations.value = []
+  splitIsCustom.value = false
+  totalIsDirty.value = false
+  blockingTenantUuid.value = ''
   discardRecordReceiptPick()
 }
 
@@ -313,7 +324,7 @@ async function runRecordExtraction(file) {
       }
     }
     if (x.amount_paid != null) {
-      recordForm.value.amount_paid = Number(x.amount_paid) || recordForm.value.amount_paid
+      recordForm.value.total_amount_paid = Number(x.amount_paid) || recordForm.value.total_amount_paid
       filled.push('amount paid')
     }
     recordExtractedFields.value = filled
@@ -352,61 +363,55 @@ function discardRecordReceiptPick() {
   recordExtractionPayload.value = null
 }
 
-// Live preview of the tenant's current subscription + what this payment would
-// activate. Mirrors the 3-rule flow in TenantSubscriptionPaymentService
-// (applyApprovedPayment): no active plan or expired → immediate; ≤5 days
-// remaining → scheduled at current expiry; >5 days → auto-approve is blocked
-// (payment stays pending).
-const selectedTenant = computed(() =>
-  recordForm.value.tenant_uuid
-    ? tenantsByUuid.value[recordForm.value.tenant_uuid] || null
-    : null
-)
 const selectedRecordPlan = computed(() =>
   recordForm.value.subscription_plan_uuid
     ? plans.items.find(p => p.uuid === recordForm.value.subscription_plan_uuid) || null
     : null
 )
-const currentSubscription = computed(() => {
-  const t = selectedTenant.value
-  if (!t) return null
-  const planUuid = t.current_subscription_plan_uuid || null
-  const plan = planUuid ? (plans.items.find(p => p.uuid === planUuid) || null) : null
-  const expiryIso = t.current_subscription_expiry || null
-  const expiryDate = expiryIso ? new Date(String(expiryIso).replace(' ', 'T')) : null
-  const now = new Date()
-  const daysRemaining = expiryDate && !isNaN(expiryDate.getTime())
-    ? Math.ceil((expiryDate.getTime() - now.getTime()) / 86_400_000)
-    : null
-  let state = 'none'
-  if (planUuid) {
-    if (daysRemaining == null) state = 'active'
-    else if (daysRemaining < 0) state = 'expired'
-    else {
-      const warn = Number(t.current_subscription_expiry_warning_days) || 0
-      if (warn && daysRemaining <= warn) state = 'expiring-soon'
-      else state = 'active'
-    }
-  }
-  return {
-    plan_uuid: planUuid,
-    plan_name: plan?.name || null,
-    plan_code: plan?.code || null,
-    plan_amount: t.current_subscription_plan_amount,
-    days: t.current_subscription_days,
-    start: t.current_subscription_start,
-    expiry: expiryIso,
-    expiry_date: expiryDate,
-    days_remaining: daysRemaining,
-    state
+
+// Default total_amount_paid to plan.price × N unless the admin has manually
+// edited it (totalIsDirty). The total watcher above handles re-splitting.
+watch(() => recordForm.value.subscription_plan_uuid, (newUuid) => {
+  if (!newUuid) return
+  const plan = plans.items.find(p => p.uuid === newUuid)
+  if (!plan) return
+  const n = selectedTenants.value.length || 1
+  if (!totalIsDirty.value) {
+    recordForm.value.total_amount_paid = (Number(plan.price) || 0) * n
   }
 })
-const newSubscriptionPreview = computed(() => {
-  const t = selectedTenant.value
+
+// Equal-split helper. Uses cents to avoid floating-point drift. The last row
+// absorbs any 1-cent remainder so Σ allocations === total exactly.
+function splitEvenly(total, n) {
+  if (!(n > 0)) return []
+  const totalCents = Math.round(Number(total || 0) * 100)
+  const base = Math.floor(totalCents / n)
+  const remainder = totalCents - base * n
+  const out = Array(n).fill(base)
+  out[n - 1] = base + remainder
+  return out.map(c => c / 100)
+}
+
+function rebalanceEvenly() {
+  if (!allocations.value.length) return
+  const shares = splitEvenly(recordForm.value.total_amount_paid, allocations.value.length)
+  for (let i = 0; i < allocations.value.length; i++) {
+    allocations.value[i].amount_paid = shares[i]
+  }
+  splitIsCustom.value = false
+}
+
+// Per-tenant preview, used by Zone 2's Preview column and by the submit guard.
+// Mirrors the 3-rule flow in `applyApprovedPayment` on the backend.
+function previewForTenant(tenant_uuid) {
+  const t = tenantsByUuid.value[tenant_uuid]
   const plan = selectedRecordPlan.value
   if (!t || !plan) return null
   const days = Number(plan.days_duration) || 0
   if (!(days > 0)) return null
+
+  const alloc = allocations.value.find(a => a.tenant_uuid === tenant_uuid)
   const now = new Date()
   const curExpiry = t.current_subscription_expiry
     ? new Date(String(t.current_subscription_expiry).replace(' ', 'T'))
@@ -415,128 +420,177 @@ const newSubscriptionPreview = computed(() => {
   const daysToExpiry = hasActive
     ? Math.ceil((curExpiry.getTime() - now.getTime()) / 86_400_000)
     : 0
-  let activation_mode, start, end
+
+  // Override path: whatever the admin put in the row.
+  if (alloc?.override_enabled && (alloc.subscription_start || alloc.subscription_end)) {
+    const start = alloc.subscription_start
+      ? new Date(alloc.subscription_start)
+      : (hasActive ? curExpiry : now)
+    const end = alloc.subscription_end
+      ? new Date(alloc.subscription_end)
+      : new Date(start.getTime() + days * 86_400_000)
+    const mode = start.getTime() > now.getTime() ? 'scheduled' : 'immediate'
+    return { activation_mode: mode, start, end, days_to_expiry: daysToExpiry }
+  }
+
+  // Default path: mirrors backend 3-rule logic.
   if (!hasActive) {
-    activation_mode = 'immediate'
-    start = now
-  } else if (daysToExpiry <= 5) {
-    activation_mode = 'scheduled'
-    start = curExpiry
-  } else {
-    activation_mode = 'blocked'
-    start = null
+    const start = now
+    const end = new Date(start.getTime() + days * 86_400_000)
+    return { activation_mode: 'immediate', start, end, days_to_expiry: 0 }
   }
-  if (start) {
-    end = new Date(start)
-    end.setDate(end.getDate() + days)
+  if (daysToExpiry <= 5) {
+    const start = curExpiry
+    const end = new Date(start.getTime() + days * 86_400_000)
+    return { activation_mode: 'scheduled', start, end, days_to_expiry: daysToExpiry }
   }
-  return { activation_mode, start, end, days, days_to_expiry: daysToExpiry }
+  return { activation_mode: 'blocked', start: null, end: null, days_to_expiry: daysToExpiry }
+}
+
+// Running-sum display for Zone 2.
+const allocationsTotalDisplay = computed(() => {
+  return allocations.value.reduce((acc, a) => acc + (Number(a.amount_paid) || 0), 0)
+})
+const allocationsMatchesTotal = computed(() => {
+  const sumCents   = allocations.value.reduce((acc, a) => acc + Math.round((Number(a.amount_paid) || 0) * 100), 0)
+  const totalCents = Math.round(Number(recordForm.value.total_amount_paid || 0) * 100)
+  return Math.abs(sumCents - totalCents) <= 1
 })
 
-// Default amount_paid to the picked plan's price when the admin hasn't yet
-// typed one (or had the default from a different plan).
-watch(() => recordForm.value.subscription_plan_uuid, (newUuid, oldUuid) => {
-  if (!newUuid) return
-  const plan = plans.items.find(p => p.uuid === newUuid)
-  if (!plan) return
-  const planPrice = Number(plan.price) || 0
-  const current = Number(recordForm.value.amount_paid) || 0
-  if (!current) {
-    recordForm.value.amount_paid = planPrice
-    return
+// Watcher: keep `allocations` in sync with `selectedTenants`.
+// - Remove de-selected tenants.
+// - Preserve existing overrides for tenants still selected.
+// - Rebuild allocations in the order they appear in selectedTenants so the
+//   table row order matches the chip order.
+// - Auto-rebalance unless the admin has customized the split.
+watch(selectedTenants, (next) => {
+  const existingByTenant = new Map(allocations.value.map(a => [a.tenant_uuid, a]))
+  const rebuilt = []
+  for (const uuid of next) {
+    if (existingByTenant.has(uuid)) rebuilt.push(existingByTenant.get(uuid))
+    else                             rebuilt.push(emptyAllocation(uuid))
   }
-  // If the admin had the previous plan's price pre-filled (and hadn't edited),
-  // follow the switch.
-  if (oldUuid) {
-    const oldPlan = plans.items.find(p => p.uuid === oldUuid)
-    const oldPrice = Number(oldPlan?.price) || 0
-    if (oldPrice && current === oldPrice) {
-      recordForm.value.amount_paid = planPrice
+  allocations.value = rebuilt
+
+  if (allocations.value.length === 0) return
+
+  // When moving empty → first tenant, pre-fill total from plan price if the
+  // admin hasn't typed one yet.
+  const plan = selectedRecordPlan.value
+  if (!totalIsDirty.value && plan && Number(plan.price) > 0) {
+    recordForm.value.total_amount_paid = Number(plan.price) * allocations.value.length
+  }
+  if (!splitIsCustom.value) {
+    const shares = splitEvenly(recordForm.value.total_amount_paid, allocations.value.length)
+    for (let i = 0; i < allocations.value.length; i++) {
+      allocations.value[i].amount_paid = shares[i]
     }
+  }
+}, { deep: false })
+
+// Watcher: when total changes (admin edit OR plan change), re-split unless custom.
+watch(() => recordForm.value.total_amount_paid, () => {
+  if (splitIsCustom.value || allocations.value.length === 0) return
+  const shares = splitEvenly(recordForm.value.total_amount_paid, allocations.value.length)
+  for (let i = 0; i < allocations.value.length; i++) {
+    allocations.value[i].amount_paid = shares[i]
   }
 })
 
 async function submitRecord() {
   recordError.value = ''
-  if (!recordForm.value.tenant_uuid) {
-    recordError.value = 'Pick a tenant.'
+  blockingTenantUuid.value = ''
+
+  // Client-side validation (mirrors spec §9).
+  if (!selectedTenants.value.length) {
+    recordError.value = 'Pick at least one tenant.'
     return
   }
   if (!recordForm.value.subscription_plan_uuid) {
     recordError.value = 'Pick a subscription plan.'
     return
   }
-  const amt = Number(recordForm.value.amount_paid)
-  if (!(amt >= 0)) {
-    recordError.value = 'Enter the amount paid.'
+  const total = Number(recordForm.value.total_amount_paid)
+  if (!(total >= 0)) {
+    recordError.value = 'Enter the total amount paid.'
     return
   }
   if (recordExtractionBusy.value) {
     recordError.value = 'Wait for the receipt to finish processing.'
     return
   }
-  // A receipt is optional — but if the admin picked one, make sure the upload
-  // call finished (so we have the stored file URL to attach).
   if (recordFile.value && !recordExtractedFileUrl.value) {
     recordError.value = 'Receipt upload didn\'t complete. Re-pick the image or discard it.'
     return
   }
-  if (overrideStartEnabled.value && !overrideStartDate.value) {
-    recordError.value = 'Pick the subscription start date, or turn the override off.'
+  // Allocations.
+  const sumCents = allocations.value.reduce((acc, a) => acc + Math.round(Number(a.amount_paid || 0) * 100), 0)
+  const totalCents = Math.round(total * 100)
+  if (Math.abs(sumCents - totalCents) > 1) {
+    recordError.value = `Allocations sum (${(sumCents / 100).toFixed(2)}) must equal total (${total.toFixed(2)}).`
     return
   }
-  if (overrideEndEnabled.value && !overrideEndDate.value) {
-    recordError.value = 'Pick the new expiry date, or turn the override off.'
-    return
-  }
-  if (overrideStartEnabled.value && overrideEndEnabled.value
-      && overrideEndDate.value && overrideStartDate.value
-      && overrideEndDate.value <= overrideStartDate.value) {
-    recordError.value = 'New expiry must be after the subscription start date.'
-    return
+  for (const a of allocations.value) {
+    if (!(Number(a.amount_paid) >= 0)) {
+      recordError.value = 'Each allocation must be a non-negative amount.'
+      blockingTenantUuid.value = a.tenant_uuid
+      return
+    }
+    if (a.override_enabled) {
+      if (!a.subscription_start || !a.subscription_end) {
+        recordError.value = `Fill both override dates for ${tenantLabel(a.tenant_uuid)}, or turn the override off.`
+        blockingTenantUuid.value = a.tenant_uuid
+        return
+      }
+      if (a.subscription_end <= a.subscription_start) {
+        recordError.value = `Override end must be after start for ${tenantLabel(a.tenant_uuid)}.`
+        blockingTenantUuid.value = a.tenant_uuid
+        return
+      }
+    }
+    // Blocked preview without override → refuse submit.
+    const preview = previewForTenant(a.tenant_uuid)
+    if (preview?.activation_mode === 'blocked' && !a.override_enabled) {
+      recordError.value = `${tenantLabel(a.tenant_uuid)} is blocked (plan has ${preview.days_to_expiry} days left). Enable an override on that row.`
+      blockingTenantUuid.value = a.tenant_uuid
+      return
+    }
   }
 
   recordSaving.value = true
   try {
     const payload = {
-      tenant_uuid: recordForm.value.tenant_uuid,
+      tenant_uuids: selectedTenants.value.slice(),
       subscription_plan_uuid: recordForm.value.subscription_plan_uuid,
-      amount_paid: Number(recordForm.value.amount_paid) || 0,
+      allocations: allocations.value.map(a => ({
+        tenant_uuid: a.tenant_uuid,
+        amount_paid: Number(a.amount_paid) || 0,
+        subscription_start: a.override_enabled ? a.subscription_start : undefined,
+        subscription_end:   a.override_enabled ? a.subscription_end   : undefined,
+      })),
+      total_amount_paid: Number(recordForm.value.total_amount_paid) || 0,
       payment_attachment_url: recordExtractedFileUrl.value || undefined,
       payment_reference_number: recordForm.value.payment_reference_number || undefined,
       payee_account_number: recordForm.value.payee_account_number || undefined,
       payment_method: recordForm.value.payment_method || undefined,
       payment_method_name: recordForm.value.payment_method_name || undefined,
       payment_datetime: fromDatetimeLocal(recordForm.value.payment_datetime),
-      ai_extraction: recordExtractionPayload.value || undefined
+      ai_extraction: recordExtractionPayload.value || undefined,
     }
-    const created = await paymentsApi.uploadPayment(payload)
-    const uuid = created?.uuid
-    if (!uuid) {
-      // Should never happen — upload always returns the row — but guard anyway.
-      flash('Payment recorded. Refresh the list to find it.', 'emerald')
-      closeRecord()
-      await Promise.all([loadPending(), loadHistory()])
-      return
-    }
-
-    // Chain the auto-approve. If it fails (most commonly: "Current plan still
-    // has X days remaining; can only approve within 5 days of expiry" — which
-    // the admin-override bypasses), the record is already saved and shows up
-    // in the pending list — surface the error so the admin knows why.
-    try {
-      await paymentsApi.approvePayment(uuid, {
-        subscription_start: overrideStartEnabled.value ? overrideStartDate.value : undefined,
-        subscription_end:   overrideEndEnabled.value   ? overrideEndDate.value   : undefined
-      })
-      flash('Payment recorded and approved ✓')
-    } catch (approveErr) {
-      flash(`Payment recorded as pending — ${approveErr?.message || 'auto-approve failed'}`, 'rose')
-    }
+    const result = await paymentsApi.recordGroupPayment(payload)
+    const n = result?.results?.length ?? selectedTenants.value.length
+    flash(n === 1 ? 'Payment recorded ✓' : `Payment recorded for ${n} tenants ✓`)
     closeRecord()
     await Promise.all([loadPending(), loadHistory()])
   } catch (e) {
-    recordError.value = e?.message || 'Failed to record payment'
+    // Expect blocking_tenant_uuid + reason from the error payload.
+    // client.js attaches the full payload as err.payload (see src/api/client.js:113).
+    const errBody = e?.payload || {}
+    if (errBody.blocking_tenant_uuid) {
+      blockingTenantUuid.value = errBody.blocking_tenant_uuid
+    }
+    const reason = errBody.reason ? ` (${errBody.reason})` : ''
+    recordError.value = `Payment recording failed${reason} — ${e?.message || 'unknown error'}. No tenants were charged.`
   } finally {
     recordSaving.value = false
   }
