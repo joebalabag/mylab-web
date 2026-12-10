@@ -88,14 +88,9 @@ function tenantLabel(uuid) {
   return t.display_name || t.store_code || uuid
 }
 
-/* ─── Subscription-plan picker (shared for the Record Payment modal) ─── */
+/* ─── Subscription-plan catalog (used to resolve each tenant's current plan
+       for renewal previews in the Record Payment modal) ─── */
 const plans = usePlansStore()
-const recordablePlans = computed(() =>
-  plans.items.filter(p => {
-    const active = p.status ? p.status === 'active' : p.active !== false
-    return active && Number(p.price) > 0
-  })
-)
 
 /* ─── Section 1 — All pending payments (across every tenant) ─── */
 const pendingRows    = ref([])
@@ -162,8 +157,9 @@ async function loadHistory() {
 
 onMounted(async () => {
   await loadTenants()
-  // Plans are needed by the Record Payment modal. Best-effort — a failure here
-  // only means the plan picker falls back to the "no plans available" message.
+  // Plans catalog is needed by the Record Payment modal's renewal preview
+  // (planForTenant resolves each tenant's current plan for its days_duration).
+  // Best-effort — a failure here only means previews show "—" until reload.
   plans.fetchAll({ status: ['active'] }).catch(() => {})
   await Promise.all([loadPending(), loadHistory()])
 })
@@ -217,7 +213,6 @@ const recordError    = ref('')
 
 function emptyRecordForm() {
   return {
-    subscription_plan_uuid: '',
     total_amount_paid: '',
     payment_reference_number: '',
     payee_account_number: '',
@@ -232,18 +227,19 @@ const recordForm = ref(emptyRecordForm())
 // array, Zone 2 (per-tenant table) stays hidden, overrides live in Zone 1
 // exactly as they did before.
 const selectedTenants    = ref([])      // string[] of tenant uuids, in admin's pick order
-const allocations        = ref([])      // Array<{ tenant_uuid, amount_paid, override_enabled, subscription_start, subscription_end }>
+const allocations        = ref([])      // Array<{ tenant_uuid, amount_paid, override_enabled, subscription_end }>
 const splitIsCustom      = ref(false)   // flipped by any manual edit in Zone 2
 const totalIsDirty       = ref(false)   // flipped when admin edits total manually
 const blockingTenantUuid = ref('')      // highlights a row after a server error
 
 function emptyAllocation(tenant_uuid) {
+  const t = tenantsByUuid.value[tenant_uuid]
+  const defaultAmount = Number(t?.current_subscription_plan_amount) || 0
   return {
     tenant_uuid,
-    amount_paid: 0,
+    amount_paid: defaultAmount,
     override_enabled: false,
-    subscription_start: '',
-    subscription_end: '',
+    subscription_end: '',           // v2 — end-date-only
   }
 }
 
@@ -363,50 +359,62 @@ function discardRecordReceiptPick() {
   recordExtractionPayload.value = null
 }
 
-const selectedRecordPlan = computed(() =>
-  recordForm.value.subscription_plan_uuid
-    ? plans.items.find(p => p.uuid === recordForm.value.subscription_plan_uuid) || null
-    : null
-)
-
-// Default total_amount_paid to plan.price × N unless the admin has manually
-// edited it (totalIsDirty). The total watcher below handles re-splitting.
-watch(() => recordForm.value.subscription_plan_uuid, (newUuid) => {
-  if (!newUuid) return
-  const plan = plans.items.find(p => p.uuid === newUuid)
-  if (!plan) return
-  const n = selectedTenants.value.length || 1
-  if (!totalIsDirty.value) {
-    recordForm.value.total_amount_paid = (Number(plan.price) || 0) * n
-  }
-})
-
-// Equal-split helper. Uses cents to avoid floating-point drift. The last row
-// absorbs any 1-cent remainder so Σ allocations === total exactly.
-function splitEvenly(total, n) {
-  if (!(n > 0)) return []
-  const totalCents = Math.round(Number(total || 0) * 100)
-  const base = Math.floor(totalCents / n)
-  const remainder = totalCents - base * n
-  const out = Array(n).fill(base)
-  out[n - 1] = base + remainder
-  return out.map(c => c / 100)
+// Each selected tenant's current plan, resolved from plans.items.
+// Returns null when the tenant has no current plan (shouldn't happen for
+// selected tenants — the multi-select filters those out — but defensive).
+function planForTenant(tenant_uuid) {
+  const t = tenantsByUuid.value[tenant_uuid]
+  if (!t?.current_subscription_plan_uuid) return null
+  return plans.items.find(p => p.uuid === t.current_subscription_plan_uuid) || null
 }
 
-function rebalanceEvenly() {
+// The grandfathered price stored on the tenant snapshot. This is what the
+// tenant actually pays on renewal (not the current plan catalog price).
+function grandfatheredAmountForTenant(tenant_uuid) {
+  const t = tenantsByUuid.value[tenant_uuid]
+  return Number(t?.current_subscription_plan_amount) || 0
+}
+
+// "No current plan" predicate for the TenantMultiSelect disabled rows.
+function tenantHasNoPlan(t) {
+  return !t?.current_subscription_plan_uuid
+}
+
+// Default amounts: per-tenant grandfathered price. The natural total is their
+// sum. If the admin edits the total to a different value, scale each row
+// proportionally so the relative mix across tenants is preserved.
+function splitByGrandfathered(tenants, total) {
+  const defaults = tenants.map(uuid => grandfatheredAmountForTenant(uuid))
+  const naturalTotal = defaults.reduce((a, b) => a + b, 0)
+  if (!(Number(total) > 0) || naturalTotal === 0) return defaults
+  const scale = Number(total) / naturalTotal
+  // Scale, round to cents, absorb 1-cent drift into the last row.
+  const scaledCents = defaults.map(a => Math.round(a * scale * 100))
+  const totalCents = Math.round(Number(total) * 100)
+  const drift = totalCents - scaledCents.reduce((a, b) => a + b, 0)
+  scaledCents[scaledCents.length - 1] += drift
+  return scaledCents.map(c => c / 100)
+}
+
+function resetToPlanAmounts() {
   if (!allocations.value.length) return
-  const shares = splitEvenly(recordForm.value.total_amount_paid, allocations.value.length)
+  // Reset the total AND per-row amounts to the grandfathered defaults.
+  const defaults = allocations.value.map(a => grandfatheredAmountForTenant(a.tenant_uuid))
+  const naturalTotal = defaults.reduce((a, b) => a + b, 0)
+  recordForm.value.total_amount_paid = naturalTotal
   for (let i = 0; i < allocations.value.length; i++) {
-    allocations.value[i].amount_paid = shares[i]
+    allocations.value[i].amount_paid = defaults[i]
   }
   splitIsCustom.value = false
+  totalIsDirty.value = false
 }
 
-// Per-tenant preview, used by Zone 2's Preview column and by the submit guard.
-// Mirrors the 3-rule flow in `applyApprovedPayment` on the backend.
+// Renewal preview per tenant. Mirrors the renewal branch in
+// applyApprovedPayment: extend current expiry (or now if expired) by the
+// plan's days_duration; an end-date override takes precedence.
 function previewForTenant(tenant_uuid) {
   const t = tenantsByUuid.value[tenant_uuid]
-  const plan = selectedRecordPlan.value
+  const plan = planForTenant(tenant_uuid)
   if (!t || !plan) return null
   const days = Number(plan.days_duration) || 0
   if (!(days > 0)) return null
@@ -416,35 +424,19 @@ function previewForTenant(tenant_uuid) {
   const curExpiry = t.current_subscription_expiry
     ? new Date(String(t.current_subscription_expiry).replace(' ', 'T'))
     : null
-  const hasActive = !!curExpiry && !isNaN(curExpiry.getTime()) && curExpiry > now
-  const daysToExpiry = hasActive
-    ? Math.ceil((curExpiry.getTime() - now.getTime()) / 86_400_000)
-    : 0
+  const baseMs = (curExpiry && curExpiry.getTime() > now.getTime())
+    ? curExpiry.getTime() : now.getTime()
+  const implicitStart = new Date(baseMs)
 
-  // Override path: whatever the admin put in the row.
-  if (alloc?.override_enabled && (alloc.subscription_start || alloc.subscription_end)) {
-    const start = alloc.subscription_start
-      ? new Date(alloc.subscription_start)
-      : (hasActive ? curExpiry : now)
-    const end = alloc.subscription_end
-      ? new Date(alloc.subscription_end)
-      : new Date(start.getTime() + days * 86_400_000)
-    const mode = start.getTime() > now.getTime() ? 'scheduled' : 'immediate'
-    return { activation_mode: mode, start, end, days_to_expiry: daysToExpiry }
+  if (alloc?.override_enabled && alloc.subscription_end) {
+    const end = new Date(alloc.subscription_end)
+    const valid = end.getTime() > baseMs
+    return { activation_mode: 'renewed', start: implicitStart, end, override: true, invalid: !valid }
   }
 
-  // Default path: mirrors backend 3-rule logic.
-  if (!hasActive) {
-    const start = now
-    const end = new Date(start.getTime() + days * 86_400_000)
-    return { activation_mode: 'immediate', start, end, days_to_expiry: 0 }
-  }
-  if (daysToExpiry <= 5) {
-    const start = curExpiry
-    const end = new Date(start.getTime() + days * 86_400_000)
-    return { activation_mode: 'scheduled', start, end, days_to_expiry: daysToExpiry }
-  }
-  return { activation_mode: 'blocked', start: null, end: null, days_to_expiry: daysToExpiry }
+  const end = new Date(baseMs)
+  end.setDate(end.getDate() + days)
+  return { activation_mode: 'renewed', start: implicitStart, end, override: false, invalid: false }
 }
 
 // Running-sum display for Zone 2.
@@ -458,40 +450,41 @@ const allocationsMatchesTotal = computed(() => {
 })
 
 // Watcher: keep `allocations` in sync with `selectedTenants`.
-// - Remove de-selected tenants.
-// - Preserve existing overrides for tenants still selected.
-// - Rebuild allocations in the order they appear in selectedTenants so the
-//   table row order matches the chip order.
-// - Auto-rebalance unless the admin has customized the split.
 watch(selectedTenants, (next) => {
   const existingByTenant = new Map(allocations.value.map(a => [a.tenant_uuid, a]))
   const rebuilt = []
   for (const uuid of next) {
-    if (existingByTenant.has(uuid)) rebuilt.push(existingByTenant.get(uuid))
-    else                             rebuilt.push(emptyAllocation(uuid))
+    rebuilt.push(existingByTenant.has(uuid) ? existingByTenant.get(uuid) : emptyAllocation(uuid))
   }
   allocations.value = rebuilt
 
   if (allocations.value.length === 0) return
 
-  // When moving empty → first tenant, pre-fill total from plan price if the
-  // admin hasn't typed one yet.
-  const plan = selectedRecordPlan.value
-  if (!totalIsDirty.value && plan && Number(plan.price) > 0) {
-    recordForm.value.total_amount_paid = Number(plan.price) * allocations.value.length
+  // Set the natural total whenever the user hasn't manually edited it.
+  if (!totalIsDirty.value) {
+    const naturalTotal = allocations.value.reduce(
+      (acc, a) => acc + grandfatheredAmountForTenant(a.tenant_uuid), 0
+    )
+    recordForm.value.total_amount_paid = naturalTotal
   }
   if (!splitIsCustom.value) {
-    const shares = splitEvenly(recordForm.value.total_amount_paid, allocations.value.length)
+    const shares = splitByGrandfathered(
+      allocations.value.map(a => a.tenant_uuid),
+      recordForm.value.total_amount_paid,
+    )
     for (let i = 0; i < allocations.value.length; i++) {
       allocations.value[i].amount_paid = shares[i]
     }
   }
 }, { deep: false })
 
-// Watcher: when total changes (admin edit OR plan change), re-split unless custom.
+// Watcher: when total changes, re-split proportionally unless custom.
 watch(() => recordForm.value.total_amount_paid, () => {
   if (splitIsCustom.value || allocations.value.length === 0) return
-  const shares = splitEvenly(recordForm.value.total_amount_paid, allocations.value.length)
+  const shares = splitByGrandfathered(
+    allocations.value.map(a => a.tenant_uuid),
+    recordForm.value.total_amount_paid,
+  )
   for (let i = 0; i < allocations.value.length; i++) {
     allocations.value[i].amount_paid = shares[i]
   }
@@ -504,10 +497,6 @@ async function submitRecord() {
   // Client-side validation (mirrors spec §9).
   if (!selectedTenants.value.length) {
     recordError.value = 'Pick at least one tenant.'
-    return
-  }
-  if (!recordForm.value.subscription_plan_uuid) {
-    recordError.value = 'Pick a subscription plan.'
     return
   }
   const total = Number(recordForm.value.total_amount_paid)
@@ -537,23 +526,17 @@ async function submitRecord() {
       return
     }
     if (a.override_enabled) {
-      if (!a.subscription_start || !a.subscription_end) {
-        recordError.value = `Fill both override dates for ${tenantLabel(a.tenant_uuid)}, or turn the override off.`
+      if (!a.subscription_end) {
+        recordError.value = `Fill the override expiry for ${tenantLabel(a.tenant_uuid)}, or turn the override off.`
         blockingTenantUuid.value = a.tenant_uuid
         return
       }
-      if (a.subscription_end <= a.subscription_start) {
-        recordError.value = `Override end must be after start for ${tenantLabel(a.tenant_uuid)}.`
+      const preview = previewForTenant(a.tenant_uuid)
+      if (preview?.invalid) {
+        recordError.value = `Override expiry for ${tenantLabel(a.tenant_uuid)} must be after its current expiry (or today if already expired).`
         blockingTenantUuid.value = a.tenant_uuid
         return
       }
-    }
-    // Blocked preview without override → refuse submit.
-    const preview = previewForTenant(a.tenant_uuid)
-    if (preview?.activation_mode === 'blocked' && !a.override_enabled) {
-      recordError.value = `${tenantLabel(a.tenant_uuid)} is blocked (plan has ${preview.days_to_expiry} days left). Enable an override on that row.`
-      blockingTenantUuid.value = a.tenant_uuid
-      return
     }
   }
 
@@ -561,12 +544,10 @@ async function submitRecord() {
   try {
     const payload = {
       tenant_uuids: selectedTenants.value.slice(),
-      subscription_plan_uuid: recordForm.value.subscription_plan_uuid,
       allocations: allocations.value.map(a => ({
         tenant_uuid: a.tenant_uuid,
         amount_paid: Number(a.amount_paid) || 0,
-        subscription_start: a.override_enabled ? a.subscription_start : undefined,
-        subscription_end:   a.override_enabled ? a.subscription_end   : undefined,
+        subscription_end: a.override_enabled ? a.subscription_end : undefined,
       })),
       total_amount_paid: Number(recordForm.value.total_amount_paid) || 0,
       payment_attachment_url: recordExtractedFileUrl.value || undefined,
@@ -1501,10 +1482,10 @@ const filtersSummary = computed(() => {
     <Modal :show="recordShow" title="Record Tenant Payment" size="xl" @close="closeRecord">
       <div class="space-y-4">
         <p class="rounded-md border border-indigo-100 bg-indigo-50/60 px-3 py-2 text-xs text-slate-700">
-          Log a payment the tenant sent you off-platform (GCash, bank transfer, cash, etc.).
-          Pick one tenant for a single-tenant payment, or several to split one lump sum across
-          multiple tenants on the same plan. All-or-nothing: if any tenant can't be activated,
-          nothing is saved.
+          Log a renewal payment the tenant sent you off-platform (GCash, bank transfer, cash, etc.).
+          Each selected tenant renews its own current plan at its own grandfathered price —
+          pick one tenant, or several to apply a single lump-sum payment across many renewals.
+          All-or-nothing: if any tenant can't be renewed, nothing is saved.
         </p>
 
         <!-- Zone 1: shared fields -->
@@ -1519,24 +1500,13 @@ const filtersSummary = computed(() => {
             <TenantMultiSelect v-model="selectedTenants"
                                :tenants="tenants"
                                :loading="tenantsLoading"
-                               placeholder="Pick one or more tenants…" />
+                               placeholder="Pick one or more tenants…"
+                               :is-disabled-fn="tenantHasNoPlan"
+                               disabled-badge="No current plan" />
             <p v-if="tenantsError" class="mt-1 text-[11px] text-rose-600">{{ tenantsError }}</p>
           </div>
 
-          <div>
-            <label class="label">Subscription plan <span class="text-rose-500">*</span></label>
-            <select v-model="recordForm.subscription_plan_uuid" class="input" :disabled="plans.loading">
-              <option value="">
-                {{ plans.loading ? 'Loading plans…' : (recordablePlans.length ? 'Choose a plan…' : 'No active plans available') }}
-              </option>
-              <option v-for="p in recordablePlans" :key="p.uuid" :value="p.uuid">
-                {{ p.name }} — {{ money(p.price) }} / {{ p.days_duration }}d
-              </option>
-            </select>
-            <p v-if="plans.error" class="mt-1 text-[11px] text-rose-600">{{ plans.error }}</p>
-          </div>
-
-          <div>
+          <div class="sm:col-span-2">
             <label class="label">
               {{ selectedTenants.length > 1 ? 'Total amount paid' : 'Amount paid' }}
               <span class="text-rose-500">*</span>
@@ -1560,8 +1530,8 @@ const filtersSummary = computed(() => {
             </div>
             <button v-if="splitIsCustom" type="button"
                     class="text-[11px] font-semibold text-indigo-600 hover:underline"
-                    @click="rebalanceEvenly">
-              Rebalance evenly
+                    @click="resetToPlanAmounts">
+              Reset to plan amounts
             </button>
           </div>
           <div class="overflow-x-auto">
@@ -1569,8 +1539,10 @@ const filtersSummary = computed(() => {
               <thead>
                 <tr class="text-[10px] uppercase tracking-widest text-slate-500">
                   <th class="px-3 py-1 text-left">Tenant</th>
+                  <th class="px-3 py-1 text-left">Plan · Price</th>
+                  <th class="px-3 py-1 text-left">Current expiry</th>
                   <th class="px-3 py-1 text-right">Amount</th>
-                  <th class="px-3 py-1 text-center">Override</th>
+                  <th class="px-3 py-1 text-center">Override expiry</th>
                   <th class="px-3 py-1 text-left">Preview</th>
                 </tr>
               </thead>
@@ -1583,6 +1555,23 @@ const filtersSummary = computed(() => {
                     <div class="font-mono text-[10px] text-slate-500">
                       {{ tenantsByUuid[a.tenant_uuid]?.store_code || '' }}
                     </div>
+                  </td>
+                  <td class="px-3 py-1.5 align-top text-xs">
+                    <template v-if="planForTenant(a.tenant_uuid)">
+                      <div class="font-semibold text-slate-800">
+                        {{ planForTenant(a.tenant_uuid).name || planForTenant(a.tenant_uuid).code }}
+                      </div>
+                      <div class="font-mono text-[10px] text-slate-500">
+                        {{ money(grandfatheredAmountForTenant(a.tenant_uuid)) }}
+                      </div>
+                    </template>
+                    <span v-else class="text-rose-600">No plan</span>
+                  </td>
+                  <td class="px-3 py-1.5 align-top text-xs text-slate-700">
+                    <template v-if="tenantsByUuid[a.tenant_uuid]?.current_subscription_expiry">
+                      {{ formatDate(tenantsByUuid[a.tenant_uuid].current_subscription_expiry) }}
+                    </template>
+                    <span v-else class="text-slate-400">—</span>
                   </td>
                   <td class="px-3 py-1.5 align-top text-right">
                     <div class="relative">
@@ -1599,29 +1588,24 @@ const filtersSummary = computed(() => {
                       <input v-model="a.override_enabled" type="checkbox" class="h-3.5 w-3.5" />
                       Override
                     </label>
-                    <div v-if="a.override_enabled" class="mt-1 flex flex-col gap-1">
-                      <input v-model="a.subscription_start" type="date"
-                             class="input !h-7 !py-0.5 !text-[11px]"
-                             :aria-label="`Subscription start for ${tenantLabel(a.tenant_uuid)}`" />
-                      <input v-model="a.subscription_end" type="date"
-                             class="input !h-7 !py-0.5 !text-[11px]"
-                             :aria-label="`Subscription end for ${tenantLabel(a.tenant_uuid)}`" />
-                    </div>
+                    <input v-if="a.override_enabled"
+                           v-model="a.subscription_end" type="date"
+                           class="input mt-1 !h-7 !py-0.5 !text-[11px]"
+                           :aria-label="`Override expiry for ${tenantLabel(a.tenant_uuid)}`" />
                   </td>
                   <td class="px-3 py-1.5 align-top text-xs">
                     <template v-if="previewForTenant(a.tenant_uuid)">
-                      <template v-if="previewForTenant(a.tenant_uuid).activation_mode === 'immediate'">
-                        <span class="font-semibold text-emerald-700">Activates now</span>
-                        → {{ formatDate(previewForTenant(a.tenant_uuid).end?.toISOString()) }}
-                      </template>
-                      <template v-else-if="previewForTenant(a.tenant_uuid).activation_mode === 'scheduled'">
-                        <span class="font-semibold text-indigo-700">Scheduled</span>
-                        {{ formatDate(previewForTenant(a.tenant_uuid).start?.toISOString()) }}
-                        → {{ formatDate(previewForTenant(a.tenant_uuid).end?.toISOString()) }}
+                      <template v-if="previewForTenant(a.tenant_uuid).invalid">
+                        <span class="font-semibold text-rose-700">⚠ Invalid</span>
+                        — override must be after current expiry
                       </template>
                       <template v-else>
-                        <span class="font-semibold text-amber-700">⚠ Blocked</span>
-                        {{ previewForTenant(a.tenant_uuid).days_to_expiry }}d left · needs override
+                        <span class="font-semibold text-emerald-700">Renews →</span>
+                        {{ formatDate(previewForTenant(a.tenant_uuid).end?.toISOString()) }}
+                        <span v-if="previewForTenant(a.tenant_uuid).override"
+                              class="ml-1 rounded bg-indigo-100 px-1 py-0 text-[9px] font-bold text-indigo-700">
+                          override
+                        </span>
                       </template>
                     </template>
                     <template v-else>—</template>
@@ -1639,45 +1623,54 @@ const filtersSummary = computed(() => {
           </div>
         </div>
 
-        <!-- Single-tenant override block (only when N=1) -->
+        <!-- Single-tenant renewal block (only when N=1) -->
         <div v-else-if="selectedTenants.length === 1 && allocations[0]"
              class="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
-          <div class="mb-2 flex items-center justify-between gap-2">
+          <div class="mb-2 text-xs font-semibold text-slate-700">
+            Renewal details
+          </div>
+          <div class="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs">
             <div>
-              <div class="text-xs font-semibold text-slate-700">Subscription date overrides</div>
-              <div class="text-[11px] text-slate-500">
-                Optional. Setting either bypasses the 5-day auto-approve block.
+              <div class="text-[10px] font-bold uppercase tracking-widest text-slate-500">Plan · Price</div>
+              <template v-if="planForTenant(selectedTenants[0])">
+                <div class="mt-0.5 text-sm font-semibold text-slate-800">
+                  {{ planForTenant(selectedTenants[0]).name || planForTenant(selectedTenants[0]).code }}
+                </div>
+                <div class="font-mono text-[10px] text-slate-500">
+                  {{ money(grandfatheredAmountForTenant(selectedTenants[0])) }}
+                </div>
+              </template>
+              <span v-else class="text-rose-600">No plan</span>
+            </div>
+            <div>
+              <div class="text-[10px] font-bold uppercase tracking-widest text-slate-500">Current expiry</div>
+              <div class="mt-0.5 text-sm font-semibold text-slate-800">
+                {{ formatDate(tenantsByUuid[selectedTenants[0]]?.current_subscription_expiry) || '—' }}
               </div>
             </div>
-            <label class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700">
-              <input v-model="allocations[0].override_enabled" type="checkbox" class="h-3.5 w-3.5" />
-              Override
-            </label>
-          </div>
-          <div v-if="allocations[0].override_enabled" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label class="label">Subscription start</label>
-              <input v-model="allocations[0].subscription_start" type="date" class="input" />
-            </div>
-            <div>
-              <label class="label">New expiry</label>
-              <input v-model="allocations[0].subscription_end" type="date" class="input" />
+              <label class="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-700">
+                <input v-model="allocations[0].override_enabled" type="checkbox" class="h-3.5 w-3.5" />
+                Override new expiry
+              </label>
+              <input v-if="allocations[0].override_enabled"
+                     v-model="allocations[0].subscription_end" type="date"
+                     class="input mt-1 !h-8 !py-1 !text-xs" />
             </div>
           </div>
           <div class="mt-2 text-xs text-slate-600">
             <template v-if="previewForTenant(selectedTenants[0])">
-              <template v-if="previewForTenant(selectedTenants[0]).activation_mode === 'immediate'">
-                <span class="font-semibold text-emerald-700">Activates today</span>
-                → {{ formatDate(previewForTenant(selectedTenants[0]).end?.toISOString()) }}
-              </template>
-              <template v-else-if="previewForTenant(selectedTenants[0]).activation_mode === 'scheduled'">
-                <span class="font-semibold text-indigo-700">Scheduled</span>
-                — starts {{ formatDate(previewForTenant(selectedTenants[0]).start?.toISOString()) }}
-                → {{ formatDate(previewForTenant(selectedTenants[0]).end?.toISOString()) }}
+              <template v-if="previewForTenant(selectedTenants[0]).invalid">
+                <span class="font-semibold text-rose-700">⚠ Invalid</span>
+                — override must be after current expiry.
               </template>
               <template v-else>
-                <span class="font-semibold text-amber-700">⚠ Blocked</span>
-                — current plan has {{ previewForTenant(selectedTenants[0]).days_to_expiry }} days left; enable the override above.
+                <span class="font-semibold text-emerald-700">Renews →</span>
+                {{ formatDate(previewForTenant(selectedTenants[0]).end?.toISOString()) }}
+                <span v-if="previewForTenant(selectedTenants[0]).override"
+                      class="ml-1 rounded bg-indigo-100 px-1 py-0 text-[9px] font-bold text-indigo-700">
+                  override
+                </span>
               </template>
             </template>
           </div>
