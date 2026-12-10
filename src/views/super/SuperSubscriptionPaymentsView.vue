@@ -409,34 +409,65 @@ function resetToPlanAmounts() {
   totalIsDirty.value = false
 }
 
-// Renewal preview per tenant. Mirrors the renewal branch in
-// applyApprovedPayment: extend current expiry (or now if expired) by the
-// plan's days_duration; an end-date override takes precedence.
+// Per-tenant preview for the Record Payment modal.
+//
+// v2.1 semantics (see spec):
+//   - No override: this payment does NOT change the tenant's expiry. Preview
+//     shows current expiry + remaining days — a status line, not a projection.
+//   - Override enabled and end provided: the renewed cycle ends on that date.
+//     Preview shows current state AND the new expiry + days added vs. current
+//     expiry (or days added vs. today, if already expired).
 function previewForTenant(tenant_uuid) {
   const t = tenantsByUuid.value[tenant_uuid]
   const plan = planForTenant(tenant_uuid)
   if (!t || !plan) return null
-  const days = Number(plan.days_duration) || 0
-  if (!(days > 0)) return null
 
-  const alloc = allocations.value.find(a => a.tenant_uuid === tenant_uuid)
   const now = new Date()
   const curExpiry = t.current_subscription_expiry
     ? new Date(String(t.current_subscription_expiry).replace(' ', 'T'))
     : null
-  const baseMs = (curExpiry && curExpiry.getTime() > now.getTime())
-    ? curExpiry.getTime() : now.getTime()
-  const implicitStart = new Date(baseMs)
+  const daysRemaining = curExpiry
+    ? Math.ceil((curExpiry.getTime() - now.getTime()) / 86_400_000)
+    : null
 
-  if (alloc?.override_enabled && alloc.subscription_end) {
-    const end = new Date(alloc.subscription_end)
-    const valid = end.getTime() > baseMs
-    return { activation_mode: 'renewed', start: implicitStart, end, override: true, invalid: !valid }
+  const alloc = allocations.value.find(a => a.tenant_uuid === tenant_uuid)
+  const hasOverride = !!alloc?.override_enabled
+
+  const base = {
+    mode: 'logged',                 // no expiry change
+    current_expiry: curExpiry,
+    days_remaining: daysRemaining,
+    new_expiry: null,
+    days_added: null,
+    override: false,
+    invalid: false,
   }
 
-  const end = new Date(baseMs)
-  end.setDate(end.getDate() + days)
-  return { activation_mode: 'renewed', start: implicitStart, end, override: false, invalid: false }
+  if (!hasOverride || !alloc.subscription_end) {
+    // Admin didn't set an override OR hasn't filled the date yet.
+    // The override toggle alone does NOT alter the preview — only a filled date does.
+    return { ...base, override: hasOverride }
+  }
+
+  const newExpiry = new Date(alloc.subscription_end)
+  // Baseline for "days added": the later of today and current expiry — matches
+  // how the backend will compute the validity window.
+  const baseMs = (curExpiry && curExpiry.getTime() > now.getTime())
+    ? curExpiry.getTime()
+    : now.getTime()
+  const invalid = !(newExpiry.getTime() > baseMs)
+  const daysAdded = invalid
+    ? null
+    : Math.round((newExpiry.getTime() - baseMs) / 86_400_000)
+
+  return {
+    ...base,
+    mode: 'renewed',
+    new_expiry: newExpiry,
+    days_added: daysAdded,
+    override: true,
+    invalid,
+  }
 }
 
 // Running-sum display for Zone 2.
@@ -1600,12 +1631,25 @@ const filtersSummary = computed(() => {
                         — override must be after current expiry
                       </template>
                       <template v-else>
-                        <span class="font-semibold text-emerald-700">Renews →</span>
-                        {{ formatDate(previewForTenant(a.tenant_uuid).end?.toISOString()) }}
-                        <span v-if="previewForTenant(a.tenant_uuid).override"
-                              class="ml-1 rounded bg-indigo-100 px-1 py-0 text-[9px] font-bold text-indigo-700">
-                          override
-                        </span>
+                        <!-- Current status (always shown) -->
+                        <div>
+                          <span class="text-slate-500">Expires</span>
+                          <span class="font-semibold text-slate-800">
+                            {{ formatDate(previewForTenant(a.tenant_uuid).current_expiry?.toISOString()) || '—' }}
+                          </span>
+                          <span v-if="previewForTenant(a.tenant_uuid).days_remaining != null"
+                                class="text-slate-500">
+                            · {{ previewForTenant(a.tenant_uuid).days_remaining }}d left
+                          </span>
+                        </div>
+                        <!-- New expiry (only when override is set + filled) -->
+                        <div v-if="previewForTenant(a.tenant_uuid).mode === 'renewed'" class="mt-0.5">
+                          <span class="font-semibold text-emerald-700">→ New</span>
+                          <span class="font-semibold text-slate-800">
+                            {{ formatDate(previewForTenant(a.tenant_uuid).new_expiry?.toISOString()) }}
+                          </span>
+                          <span class="text-emerald-700">· +{{ previewForTenant(a.tenant_uuid).days_added }}d</span>
+                        </div>
                       </template>
                     </template>
                     <template v-else>—</template>
@@ -1662,15 +1706,26 @@ const filtersSummary = computed(() => {
             <template v-if="previewForTenant(selectedTenants[0])">
               <template v-if="previewForTenant(selectedTenants[0]).invalid">
                 <span class="font-semibold text-rose-700">⚠ Invalid</span>
-                — override must be after current expiry.
+                — override expiry must be after the current expiry.
               </template>
               <template v-else>
-                <span class="font-semibold text-emerald-700">Renews →</span>
-                {{ formatDate(previewForTenant(selectedTenants[0]).end?.toISOString()) }}
-                <span v-if="previewForTenant(selectedTenants[0]).override"
-                      class="ml-1 rounded bg-indigo-100 px-1 py-0 text-[9px] font-bold text-indigo-700">
-                  override
-                </span>
+                <div>
+                  <span class="text-slate-500">Expires</span>
+                  <span class="font-semibold text-slate-800">
+                    {{ formatDate(previewForTenant(selectedTenants[0]).current_expiry?.toISOString()) || '—' }}
+                  </span>
+                  <span v-if="previewForTenant(selectedTenants[0]).days_remaining != null"
+                        class="text-slate-500">
+                    · {{ previewForTenant(selectedTenants[0]).days_remaining }}d left
+                  </span>
+                </div>
+                <div v-if="previewForTenant(selectedTenants[0]).mode === 'renewed'" class="mt-0.5">
+                  <span class="font-semibold text-emerald-700">→ New</span>
+                  <span class="font-semibold text-slate-800">
+                    {{ formatDate(previewForTenant(selectedTenants[0]).new_expiry?.toISOString()) }}
+                  </span>
+                  <span class="text-emerald-700">· +{{ previewForTenant(selectedTenants[0]).days_added }}d</span>
+                </div>
               </template>
             </template>
           </div>
