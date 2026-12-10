@@ -1558,7 +1558,8 @@ const filtersSummary = computed(() => {
               Per-tenant allocations
               <span v-if="splitIsCustom" class="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-800">custom split</span>
             </div>
-            <button type="button" class="text-[11px] font-semibold text-indigo-600 hover:underline"
+            <button v-if="splitIsCustom" type="button"
+                    class="text-[11px] font-semibold text-indigo-600 hover:underline"
                     @click="rebalanceEvenly">
               Rebalance evenly
             </button>
@@ -1589,7 +1590,8 @@ const filtersSummary = computed(() => {
                       <input v-model.number="a.amount_paid"
                              @input="splitIsCustom = true"
                              type="number" min="0" step="0.01"
-                             class="input !h-8 !py-1 pl-6 text-right font-mono !text-xs" />
+                             class="input !h-8 !py-1 pl-6 text-right font-mono !text-xs"
+                             :aria-label="`Amount for ${tenantLabel(a.tenant_uuid)}`" />
                     </div>
                   </td>
                   <td class="px-3 py-1.5 align-top text-center">
@@ -1598,8 +1600,12 @@ const filtersSummary = computed(() => {
                       Override
                     </label>
                     <div v-if="a.override_enabled" class="mt-1 flex flex-col gap-1">
-                      <input v-model="a.subscription_start" type="date" class="input !h-7 !py-0.5 !text-[11px]" />
-                      <input v-model="a.subscription_end"   type="date" class="input !h-7 !py-0.5 !text-[11px]" />
+                      <input v-model="a.subscription_start" type="date"
+                             class="input !h-7 !py-0.5 !text-[11px]"
+                             :aria-label="`Subscription start for ${tenantLabel(a.tenant_uuid)}`" />
+                      <input v-model="a.subscription_end" type="date"
+                             class="input !h-7 !py-0.5 !text-[11px]"
+                             :aria-label="`Subscription end for ${tenantLabel(a.tenant_uuid)}`" />
                     </div>
                   </td>
                   <td class="px-3 py-1.5 align-top text-xs">
@@ -1710,7 +1716,16 @@ const filtersSummary = computed(() => {
                :class="recordExtractionTone === 'emerald' ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                         : recordExtractionTone === 'rose' ? 'border-rose-200 bg-rose-50 text-rose-800'
                         : 'border-slate-200 bg-slate-50 text-slate-700'">
-            {{ recordExtractionMessage }}
+            <div class="flex items-start gap-2">
+              <svg v-if="recordExtractionBusy" viewBox="0 0 24 24" class="mt-0.5 h-3.5 w-3.5 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 12a9 9 0 11-6.219-8.56"/>
+              </svg>
+              <svg v-else-if="recordExtractionTone === 'emerald'" viewBox="0 0 24 24" class="mt-0.5 h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12"/>
+              </svg>
+              <span>{{ recordExtractionMessage }}</span>
+            </div>
           </div>
         </div>
 
@@ -1750,7 +1765,7 @@ const filtersSummary = computed(() => {
       <template #footer>
         <button class="btn-secondary" :disabled="recordSaving" @click="closeRecord">Cancel</button>
         <button class="btn-primary"
-                :disabled="recordSaving || recordExtractionBusy || !allocationsMatchesTotal"
+                :disabled="recordSaving || recordExtractionBusy || !allocationsMatchesTotal || selectedTenants.length === 0"
                 @click="submitRecord">
           {{ recordSaving
              ? 'Submitting…'
