@@ -437,6 +437,7 @@ function previewForTenant(tenant_uuid) {
     mode: 'logged',                 // no expiry change
     current_expiry: curExpiry,
     days_remaining: daysRemaining,
+    is_expired: daysRemaining != null && daysRemaining < 0,
     new_expiry: null,
     days_added: null,
     override: false,
@@ -1628,7 +1629,7 @@ const filtersSummary = computed(() => {
                     <template v-if="previewForTenant(a.tenant_uuid)">
                       <template v-if="previewForTenant(a.tenant_uuid).invalid">
                         <span class="font-semibold text-rose-700">⚠ Invalid</span>
-                        — override must be after current expiry
+                        — override expiry must be after the current expiry.
                       </template>
                       <template v-else>
                         <!-- Current status (always shown) -->
@@ -1637,7 +1638,10 @@ const filtersSummary = computed(() => {
                           <span class="font-semibold text-slate-800">
                             {{ formatDate(previewForTenant(a.tenant_uuid).current_expiry?.toISOString()) || '—' }}
                           </span>
-                          <span v-if="previewForTenant(a.tenant_uuid).days_remaining != null"
+                          <span v-if="previewForTenant(a.tenant_uuid).is_expired" class="text-rose-600">
+                            · expired {{ -previewForTenant(a.tenant_uuid).days_remaining }}d ago
+                          </span>
+                          <span v-else-if="previewForTenant(a.tenant_uuid).days_remaining != null"
                                 class="text-slate-500">
                             · {{ previewForTenant(a.tenant_uuid).days_remaining }}d left
                           </span>
@@ -1714,7 +1718,10 @@ const filtersSummary = computed(() => {
                   <span class="font-semibold text-slate-800">
                     {{ formatDate(previewForTenant(selectedTenants[0]).current_expiry?.toISOString()) || '—' }}
                   </span>
-                  <span v-if="previewForTenant(selectedTenants[0]).days_remaining != null"
+                  <span v-if="previewForTenant(selectedTenants[0]).is_expired" class="text-rose-600">
+                    · expired {{ -previewForTenant(selectedTenants[0]).days_remaining }}d ago
+                  </span>
+                  <span v-else-if="previewForTenant(selectedTenants[0]).days_remaining != null"
                         class="text-slate-500">
                     · {{ previewForTenant(selectedTenants[0]).days_remaining }}d left
                   </span>
