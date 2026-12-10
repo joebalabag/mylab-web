@@ -998,8 +998,15 @@ const filtersSummary = computed(() => {
             <tr v-for="p in pendingRows" :key="p.uuid">
               <td class="whitespace-nowrap text-xs text-slate-600">{{ formatDateTime(p.created_at) }}</td>
               <td>
-                <div class="max-w-[16ch] truncate font-semibold text-slate-800">
-                  {{ p.tenant_display_name || tenantLabel(p.tenant_uuid) }}
+                <div class="flex items-center gap-1">
+                  <span class="max-w-[16ch] truncate font-semibold text-slate-800">
+                    {{ p.tenant_display_name || tenantLabel(p.tenant_uuid) }}
+                  </span>
+                  <span v-if="p.payment_group_uuid"
+                        class="shrink-0 rounded bg-indigo-100 px-1 py-0 text-[9px] font-bold text-indigo-700"
+                        title="Part of a multi-tenant group payment">
+                    📎 Group
+                  </span>
                 </div>
                 <div class="font-mono text-[10px] text-slate-500">{{ p.tenant_store_code || '' }}</div>
               </td>
@@ -1198,8 +1205,15 @@ const filtersSummary = computed(() => {
             <tr v-for="p in historyRows" :key="p.uuid">
               <td class="whitespace-nowrap text-xs text-slate-600">{{ formatDateTime(p.created_at) }}</td>
               <td>
-                <div class="max-w-[16ch] truncate font-semibold text-slate-800">
-                  {{ p.tenant_display_name || tenantLabel(p.tenant_uuid) }}
+                <div class="flex items-center gap-1">
+                  <span class="max-w-[16ch] truncate font-semibold text-slate-800">
+                    {{ p.tenant_display_name || tenantLabel(p.tenant_uuid) }}
+                  </span>
+                  <span v-if="p.payment_group_uuid"
+                        class="shrink-0 rounded bg-indigo-100 px-1 py-0 text-[9px] font-bold text-indigo-700"
+                        title="Part of a multi-tenant group payment">
+                    📎 Group
+                  </span>
                 </div>
                 <div class="font-mono text-[10px] text-slate-500">{{ p.tenant_store_code || '' }}</div>
               </td>
