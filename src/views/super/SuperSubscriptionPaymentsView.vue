@@ -1294,6 +1294,7 @@ const filtersSummary = computed(() => {
             <div v-if="detail.payment_group_uuid"
                  class="col-span-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3">
               <button type="button"
+                      :aria-expanded="siblingsOpen"
                       class="flex w-full items-center justify-between gap-2 text-left"
                       @click="siblingsOpen = !siblingsOpen">
                 <span class="text-xs font-semibold text-indigo-800">
@@ -1321,6 +1322,7 @@ const filtersSummary = computed(() => {
                   </span>
                   <button v-if="s.uuid !== detail.uuid" type="button"
                           class="text-[11px] font-semibold text-indigo-600 hover:underline"
+                          :aria-label="`Open payment for ${s.tenant_display_name || tenantLabel(s.tenant_uuid)}`"
                           @click="openView(s)">
                     Open
                   </button>
