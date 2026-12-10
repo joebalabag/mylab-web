@@ -7,6 +7,8 @@ const props = defineProps({
   disabled:   { type: Boolean, default: false },
   placeholder: { type: String, default: 'Pick one or more tenants…' },
   loading:    { type: Boolean, default: false },
+  isDisabledFn: { type: Function, default: null },
+  disabledBadge: { type: String, default: '' },
 })
 const emit = defineEmits(['update:modelValue'])
 
@@ -56,7 +58,13 @@ const groupedItems = computed(() => {
     })
 })
 
+function isTenantDisabled(t) {
+  return typeof props.isDisabledFn === 'function' && !!props.isDisabledFn(t)
+}
+
 function toggleTenant(uuid) {
+  const t = tenantsByUuid.value.get(uuid)
+  if (t && isTenantDisabled(t)) return
   const set = new Set(props.modelValue)
   if (set.has(uuid)) set.delete(uuid); else set.add(uuid)
   emit('update:modelValue', Array.from(set))
@@ -64,7 +72,10 @@ function toggleTenant(uuid) {
 
 function addAllFromGroup(group) {
   const set = new Set(props.modelValue)
-  for (const t of group.tenants) set.add(t.uuid)
+  for (const t of group.tenants) {
+    if (isTenantDisabled(t)) continue
+    set.add(t.uuid)
+  }
   emit('update:modelValue', Array.from(set))
 }
 
@@ -138,20 +149,29 @@ watch(open, (v) => {
         <div v-for="group in groupedItems" :key="group.owner?.uuid || '__none__'" class="py-1">
           <div class="flex items-center justify-between gap-2 bg-slate-50 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-slate-500">
             <span>{{ group.ownerLabel }}</span>
-            <button v-if="group.tenants.length > 1"
-                    type="button"
-                    class="text-[10px] font-semibold text-indigo-600 hover:underline"
-                    @click="addAllFromGroup(group)">
-              + Add all ({{ group.tenants.length }})
-            </button>
+            <template v-if="(group.tenants.filter(t => !isTenantDisabled(t)).length) > 1">
+              <button type="button"
+                      class="text-[10px] font-semibold text-indigo-600 hover:underline"
+                      @click="addAllFromGroup(group)">
+                + Add all ({{ group.tenants.filter(t => !isTenantDisabled(t)).length }})
+              </button>
+            </template>
           </div>
           <button v-for="t in group.tenants" :key="t.uuid"
                   type="button"
-                  class="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm hover:bg-indigo-50"
+                  :disabled="isTenantDisabled(t)"
+                  :class="[
+                    'flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-sm',
+                    isTenantDisabled(t) ? 'cursor-not-allowed opacity-50' : 'hover:bg-indigo-50',
+                  ]"
                   @click="toggleTenant(t.uuid)">
             <span class="min-w-0 flex-1 truncate">
               <span class="font-medium text-slate-800">{{ t.display_name || t.store_code }}</span>
               <span v-if="t.store_code" class="ml-1 font-mono text-[10px] text-slate-500">· {{ t.store_code }}</span>
+              <span v-if="isTenantDisabled(t) && disabledBadge"
+                    class="ml-2 rounded bg-amber-100 px-1 py-0 text-[9px] font-bold text-amber-800">
+                {{ disabledBadge }}
+              </span>
             </span>
             <span v-if="selectedUuids.has(t.uuid)" class="text-indigo-600">✓</span>
           </button>
