@@ -409,6 +409,31 @@ function resetToPlanAmounts() {
   totalIsDirty.value = false
 }
 
+// When the admin toggles "Override" ON for a row and the date is blank, fill
+// it with the default renewal expiry: max(now, current_expiry) + plan.days_duration.
+// If the row already has a date (admin un-checked then re-checked, or manually
+// edited), leave it alone. Un-checking does NOT clear the date — admin's work
+// is sticky.
+function onOverrideToggle(alloc) {
+  if (!alloc.override_enabled) return
+  if (alloc.subscription_end) return
+  const t = tenantsByUuid.value[alloc.tenant_uuid]
+  const plan = planForTenant(alloc.tenant_uuid)
+  if (!t || !plan) return
+  const days = Number(plan.days_duration) || 0
+  if (!(days > 0)) return
+  const now = new Date()
+  const curExpiry = t.current_subscription_expiry
+    ? new Date(String(t.current_subscription_expiry).replace(' ', 'T'))
+    : null
+  const baseMs = (curExpiry && curExpiry.getTime() > now.getTime())
+    ? curExpiry.getTime()
+    : now.getTime()
+  const d = new Date(baseMs)
+  d.setDate(d.getDate() + days)
+  alloc.subscription_end = _localISO(d)
+}
+
 // Per-tenant preview for the Record Payment modal.
 //
 // v2.1 semantics (see spec):
@@ -1685,7 +1710,8 @@ const filtersSummary = computed(() => {
                   </td>
                   <td class="px-3 py-1.5 align-top text-center">
                     <label class="inline-flex items-center gap-1 text-[11px] text-slate-700">
-                      <input v-model="a.override_enabled" type="checkbox" class="h-3.5 w-3.5" />
+                      <input v-model="a.override_enabled" type="checkbox" class="h-3.5 w-3.5"
+                             @change="onOverrideToggle(a)" />
                       Override
                     </label>
                     <input v-if="a.override_enabled"
@@ -1766,7 +1792,8 @@ const filtersSummary = computed(() => {
             </div>
             <div>
               <label class="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-700">
-                <input v-model="allocations[0].override_enabled" type="checkbox" class="h-3.5 w-3.5" />
+                <input v-model="allocations[0].override_enabled" type="checkbox" class="h-3.5 w-3.5"
+                       @change="onOverrideToggle(allocations[0])" />
                 Override new expiry
               </label>
               <input v-if="allocations[0].override_enabled"
