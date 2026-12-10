@@ -1502,22 +1502,27 @@ const filtersSummary = computed(() => {
       <div class="space-y-4">
         <p class="rounded-md border border-indigo-100 bg-indigo-50/60 px-3 py-2 text-xs text-slate-700">
           Log a payment the tenant sent you off-platform (GCash, bank transfer, cash, etc.).
-          If the tenant has no active plan or is within 5 days of expiry, this will auto-approve
-          and activate the subscription. Otherwise it stays as <b>pending</b> for later review.
+          Pick one tenant for a single-tenant payment, or several to split one lump sum across
+          multiple tenants on the same plan. All-or-nothing: if any tenant can't be activated,
+          nothing is saved.
         </p>
 
-        <!-- Tenant + plan pickers -->
+        <!-- Zone 1: shared fields -->
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label class="label">Tenant <span class="text-rose-500">*</span></label>
-            <select v-model="recordForm.tenant_uuid" class="input" :disabled="tenantsLoading">
-              <option value="">{{ tenantsLoading ? 'Loading tenants…' : 'Choose a tenant…' }}</option>
-              <option v-for="t in tenants" :key="t.uuid" :value="t.uuid">
-                {{ t.display_name || t.store_code }}<span v-if="t.store_code"> · {{ t.store_code }}</span>
-              </option>
-            </select>
+          <div class="sm:col-span-2">
+            <label class="label">
+              Tenants <span class="text-rose-500">*</span>
+              <span v-if="selectedTenants.length > 1" class="ml-1 text-[11px] font-normal text-slate-500">
+                ({{ selectedTenants.length }} selected)
+              </span>
+            </label>
+            <TenantMultiSelect v-model="selectedTenants"
+                               :tenants="tenants"
+                               :loading="tenantsLoading"
+                               placeholder="Pick one or more tenants…" />
             <p v-if="tenantsError" class="mt-1 text-[11px] text-rose-600">{{ tenantsError }}</p>
           </div>
+
           <div>
             <label class="label">Subscription plan <span class="text-rose-500">*</span></label>
             <select v-model="recordForm.subscription_plan_uuid" class="input" :disabled="plans.loading">
@@ -1530,97 +1535,107 @@ const filtersSummary = computed(() => {
             </select>
             <p v-if="plans.error" class="mt-1 text-[11px] text-rose-600">{{ plans.error }}</p>
           </div>
-        </div>
 
-        <!-- Current + new subscription preview -->
-        <div v-if="currentSubscription || newSubscriptionPreview"
-             class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <!-- Current subscription -->
-          <div v-if="currentSubscription"
-               class="rounded-lg border p-3"
-               :class="currentSubscription.state === 'expired' ? 'border-rose-200 bg-rose-50'
-                        : currentSubscription.state === 'expiring-soon' ? 'border-amber-200 bg-amber-50'
-                        : currentSubscription.state === 'active' ? 'border-emerald-200 bg-emerald-50'
-                        : 'border-slate-200 bg-slate-50'">
-            <div class="flex items-center justify-between gap-2">
-              <div class="text-[10px] font-bold uppercase tracking-widest text-slate-500">Current subscription</div>
-              <span v-if="currentSubscription.state === 'active'" class="badge-success">Active</span>
-              <span v-else-if="currentSubscription.state === 'expiring-soon'" class="badge-warn">Expiring soon</span>
-              <span v-else-if="currentSubscription.state === 'expired'" class="badge-danger">Expired</span>
-              <span v-else class="badge-muted">No plan</span>
-            </div>
-            <div v-if="currentSubscription.state === 'none'"
-                 class="mt-1 text-xs text-slate-600">
-              This tenant has no subscription plan on file yet.
-            </div>
-            <div v-else class="mt-1 space-y-0.5">
-              <div class="text-sm font-semibold text-slate-800">
-                {{ currentSubscription.plan_name || currentSubscription.plan_code || '—' }}
-              </div>
-              <div v-if="currentSubscription.plan_code" class="font-mono text-[10px] text-slate-500">
-                {{ currentSubscription.plan_code }}
-              </div>
-              <div class="text-xs text-slate-700">
-                <span v-if="currentSubscription.plan_amount != null">{{ money(currentSubscription.plan_amount) }}</span>
-                <span v-if="currentSubscription.days"> · {{ currentSubscription.days }}d</span>
-              </div>
-              <div class="text-xs text-slate-700">
-                Expires <b>{{ formatDate(currentSubscription.expiry) || '—' }}</b>
-                <span v-if="currentSubscription.days_remaining != null" class="text-slate-500">
-                  <template v-if="currentSubscription.days_remaining < 0">
-                    (expired {{ -currentSubscription.days_remaining }}d ago)
-                  </template>
-                  <template v-else>
-                    ({{ currentSubscription.days_remaining }}d remaining)
-                  </template>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <!-- New subscription preview -->
-          <div v-if="newSubscriptionPreview"
-               class="rounded-lg border p-3"
-               :class="newSubscriptionPreview.activation_mode === 'immediate' ? 'border-emerald-200 bg-emerald-50'
-                        : newSubscriptionPreview.activation_mode === 'scheduled' ? 'border-indigo-200 bg-indigo-50'
-                        : 'border-amber-200 bg-amber-50'">
-            <div class="flex items-center justify-between gap-2">
-              <div class="text-[10px] font-bold uppercase tracking-widest text-slate-500">After this payment</div>
-              <span v-if="newSubscriptionPreview.activation_mode === 'immediate'" class="badge-success">Activates now</span>
-              <span v-else-if="newSubscriptionPreview.activation_mode === 'scheduled'" class="badge-info">Scheduled</span>
-              <span v-else class="badge-warn">Blocked</span>
-            </div>
-            <div v-if="newSubscriptionPreview.activation_mode === 'blocked'"
-                 class="mt-1 text-xs text-slate-700">
-              Current plan still has <b>{{ newSubscriptionPreview.days_to_expiry }}d</b> left — more than 5.
-              Auto-approve will fail; the payment will be recorded as <b>pending</b> for later review.
-            </div>
-            <div v-else class="mt-1 space-y-0.5">
-              <div class="text-sm font-semibold text-slate-800">
-                {{ selectedRecordPlan?.name || selectedRecordPlan?.code || 'Subscription plan' }}
-              </div>
-              <div class="text-xs text-slate-700">
-                <span v-if="selectedRecordPlan?.price != null">{{ money(selectedRecordPlan.price) }}</span>
-                <span v-if="newSubscriptionPreview.days"> · {{ newSubscriptionPreview.days }}d</span>
-              </div>
-              <div class="text-xs text-slate-700">
-                <template v-if="newSubscriptionPreview.activation_mode === 'immediate'">
-                  Starts <b>today</b>
-                </template>
-                <template v-else>
-                  Starts <b>{{ formatDate(newSubscriptionPreview.start?.toISOString()) }}</b>
-                  (when the current plan expires)
-                </template>
-              </div>
-              <div class="text-xs text-slate-700">
-                New expiration: <b>{{ formatDate(newSubscriptionPreview.end?.toISOString()) || '—' }}</b>
-              </div>
+          <div>
+            <label class="label">
+              {{ selectedTenants.length > 1 ? 'Total amount paid' : 'Amount paid' }}
+              <span class="text-rose-500">*</span>
+            </label>
+            <div class="relative">
+              <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-slate-500">₱</span>
+              <input v-model.number="recordForm.total_amount_paid"
+                     @input="totalIsDirty = true"
+                     type="number" min="0" step="0.01"
+                     class="input pl-7 font-mono" placeholder="0.00" required />
             </div>
           </div>
         </div>
 
-        <!-- Subscription date overrides (optional) -->
-        <div class="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+        <!-- Zone 2: per-tenant allocations (only shown for N ≥ 2) -->
+        <div v-if="selectedTenants.length >= 2" class="rounded-lg border border-slate-200">
+          <div class="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
+            <div class="text-xs font-semibold text-slate-700">
+              Per-tenant allocations
+              <span v-if="splitIsCustom" class="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-800">custom split</span>
+            </div>
+            <button type="button" class="text-[11px] font-semibold text-indigo-600 hover:underline"
+                    @click="rebalanceEvenly">
+              Rebalance evenly
+            </button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead>
+                <tr class="text-[10px] uppercase tracking-widest text-slate-500">
+                  <th class="px-3 py-1 text-left">Tenant</th>
+                  <th class="px-3 py-1 text-right">Amount</th>
+                  <th class="px-3 py-1 text-center">Override</th>
+                  <th class="px-3 py-1 text-left">Preview</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="a in allocations" :key="a.tenant_uuid"
+                    class="border-t border-slate-100"
+                    :class="blockingTenantUuid === a.tenant_uuid ? 'bg-rose-50' : ''">
+                  <td class="px-3 py-1.5 align-top">
+                    <div class="font-semibold text-slate-800">{{ tenantLabel(a.tenant_uuid) }}</div>
+                    <div class="font-mono text-[10px] text-slate-500">
+                      {{ tenantsByUuid[a.tenant_uuid]?.store_code || '' }}
+                    </div>
+                  </td>
+                  <td class="px-3 py-1.5 align-top text-right">
+                    <div class="relative">
+                      <span class="pointer-events-none absolute inset-y-0 left-2 flex items-center text-xs text-slate-500">₱</span>
+                      <input v-model.number="a.amount_paid"
+                             @input="splitIsCustom = true"
+                             type="number" min="0" step="0.01"
+                             class="input !h-8 !py-1 pl-6 text-right font-mono !text-xs" />
+                    </div>
+                  </td>
+                  <td class="px-3 py-1.5 align-top text-center">
+                    <label class="inline-flex items-center gap-1 text-[11px] text-slate-700">
+                      <input v-model="a.override_enabled" type="checkbox" class="h-3.5 w-3.5" />
+                      Override
+                    </label>
+                    <div v-if="a.override_enabled" class="mt-1 flex flex-col gap-1">
+                      <input v-model="a.subscription_start" type="date" class="input !h-7 !py-0.5 !text-[11px]" />
+                      <input v-model="a.subscription_end"   type="date" class="input !h-7 !py-0.5 !text-[11px]" />
+                    </div>
+                  </td>
+                  <td class="px-3 py-1.5 align-top text-xs">
+                    <template v-if="previewForTenant(a.tenant_uuid)">
+                      <template v-if="previewForTenant(a.tenant_uuid).activation_mode === 'immediate'">
+                        <span class="font-semibold text-emerald-700">Activates now</span>
+                        → {{ formatDate(previewForTenant(a.tenant_uuid).end?.toISOString()) }}
+                      </template>
+                      <template v-else-if="previewForTenant(a.tenant_uuid).activation_mode === 'scheduled'">
+                        <span class="font-semibold text-indigo-700">Scheduled</span>
+                        {{ formatDate(previewForTenant(a.tenant_uuid).start?.toISOString()) }}
+                        → {{ formatDate(previewForTenant(a.tenant_uuid).end?.toISOString()) }}
+                      </template>
+                      <template v-else>
+                        <span class="font-semibold text-amber-700">⚠ Blocked</span>
+                        {{ previewForTenant(a.tenant_uuid).days_to_expiry }}d left · needs override
+                      </template>
+                    </template>
+                    <template v-else>—</template>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="flex items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+            <span class="text-slate-600">Allocated:</span>
+            <span :class="allocationsMatchesTotal ? 'font-mono font-semibold text-emerald-700' : 'font-mono font-semibold text-rose-700'">
+              {{ money(allocationsTotalDisplay) }} / {{ money(Number(recordForm.total_amount_paid) || 0) }}
+              <span v-if="allocationsMatchesTotal" class="ml-1">✓</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- Single-tenant override block (only when N=1) -->
+        <div v-else-if="selectedTenants.length === 1 && allocations[0]"
+             class="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
           <div class="mb-2 flex items-center justify-between gap-2">
             <div>
               <div class="text-xs font-semibold text-slate-700">Subscription date overrides</div>
@@ -1628,30 +1643,37 @@ const filtersSummary = computed(() => {
                 Optional. Setting either bypasses the 5-day auto-approve block.
               </div>
             </div>
+            <label class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700">
+              <input v-model="allocations[0].override_enabled" type="checkbox" class="h-3.5 w-3.5" />
+              Override
+            </label>
           </div>
-          <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div v-if="allocations[0].override_enabled" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-                <input v-model="overrideStartEnabled" type="checkbox" class="h-3.5 w-3.5" />
-                Override subscription start
-              </label>
-              <input v-model="overrideStartDate" type="date" class="input mt-1"
-                     :disabled="!overrideStartEnabled" />
-              <p class="text-[11px] text-slate-500">
-                Explicit day the new plan should start.
-              </p>
+              <label class="label">Subscription start</label>
+              <input v-model="allocations[0].subscription_start" type="date" class="input" />
             </div>
             <div>
-              <label class="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-                <input v-model="overrideEndEnabled" type="checkbox" class="h-3.5 w-3.5" />
-                Override new expiry
-              </label>
-              <input v-model="overrideEndDate" type="date" class="input mt-1"
-                     :disabled="!overrideEndEnabled" />
-              <p class="text-[11px] text-slate-500">
-                Hard override of plan duration — expires on this date.
-              </p>
+              <label class="label">New expiry</label>
+              <input v-model="allocations[0].subscription_end" type="date" class="input" />
             </div>
+          </div>
+          <div class="mt-2 text-xs text-slate-600">
+            <template v-if="previewForTenant(selectedTenants[0])">
+              <template v-if="previewForTenant(selectedTenants[0]).activation_mode === 'immediate'">
+                <span class="font-semibold text-emerald-700">Activates today</span>
+                → {{ formatDate(previewForTenant(selectedTenants[0]).end?.toISOString()) }}
+              </template>
+              <template v-else-if="previewForTenant(selectedTenants[0]).activation_mode === 'scheduled'">
+                <span class="font-semibold text-indigo-700">Scheduled</span>
+                — starts {{ formatDate(previewForTenant(selectedTenants[0]).start?.toISOString()) }}
+                → {{ formatDate(previewForTenant(selectedTenants[0]).end?.toISOString()) }}
+              </template>
+              <template v-else>
+                <span class="font-semibold text-amber-700">⚠ Blocked</span>
+                — current plan has {{ previewForTenant(selectedTenants[0]).days_to_expiry }} days left; enable the override above.
+              </template>
+            </template>
           </div>
         </div>
 
@@ -1688,29 +1710,12 @@ const filtersSummary = computed(() => {
                :class="recordExtractionTone === 'emerald' ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
                         : recordExtractionTone === 'rose' ? 'border-rose-200 bg-rose-50 text-rose-800'
                         : 'border-slate-200 bg-slate-50 text-slate-700'">
-            <div class="flex items-start gap-2">
-              <svg v-if="recordExtractionBusy" viewBox="0 0 24 24" class="mt-0.5 h-3.5 w-3.5 animate-spin shrink-0" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21 12a9 9 0 11-6.219-8.56"/>
-              </svg>
-              <svg v-else-if="recordExtractionTone === 'emerald'" viewBox="0 0 24 24" class="mt-0.5 h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5"
-                   stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="20 6 9 17 4 12"/>
-              </svg>
-              <span>{{ recordExtractionMessage }}</span>
-            </div>
+            {{ recordExtractionMessage }}
           </div>
         </div>
 
         <!-- Payment details -->
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div class="sm:col-span-2">
-            <label class="label">Amount paid <span class="text-rose-500">*</span></label>
-            <div class="relative">
-              <span class="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm text-slate-500">₱</span>
-              <input v-model.number="recordForm.amount_paid" type="number" min="0" step="0.01"
-                     class="input pl-7 font-mono" placeholder="0.00" required />
-            </div>
-          </div>
           <div>
             <label class="label">Payment method</label>
             <select v-model="recordForm.payment_method" class="input">
@@ -1744,8 +1749,14 @@ const filtersSummary = computed(() => {
       </div>
       <template #footer>
         <button class="btn-secondary" :disabled="recordSaving" @click="closeRecord">Cancel</button>
-        <button class="btn-primary" :disabled="recordSaving || recordExtractionBusy" @click="submitRecord">
-          {{ recordSaving ? 'Submitting…' : 'Record payment' }}
+        <button class="btn-primary"
+                :disabled="recordSaving || recordExtractionBusy || !allocationsMatchesTotal"
+                @click="submitRecord">
+          {{ recordSaving
+             ? 'Submitting…'
+             : (selectedTenants.length >= 2
+                ? `Record payment for ${selectedTenants.length} tenants`
+                : 'Record payment') }}
         </button>
       </template>
     </Modal>
