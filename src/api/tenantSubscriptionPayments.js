@@ -57,6 +57,42 @@ export function uploadRenewal(payload) {
   return api.post('/tenant-subscription-payment/renewal', body)
 }
 
+// Super admin only. Atomically records one off-platform payment that activates
+// the SAME plan for 1..50 tenants in one transaction.
+//
+// payload: {
+//   tenant_uuids: string[],                            // 1..50, unique
+//   subscription_plan_uuid: string,
+//   allocations: Array<{
+//     tenant_uuid: string,
+//     amount_paid: number,
+//     subscription_start?: string,                     // 'YYYY-MM-DD'
+//     subscription_end?: string                        // 'YYYY-MM-DD'
+//   }>,
+//   total_amount_paid: number,
+//   payment_attachment_url?: string,
+//   payment_reference_number?: string,
+//   payee_account_number?: string,
+//   payment_method?: string,
+//   payment_method_name?: string,
+//   payment_datetime?: string,                         // ISO 8601
+//   ai_extraction?: any
+// }
+//
+// Returns: { payment_group_uuid, results: [...], warnings: [...] }
+//
+// On validation failure, the thrown error carries blocking_tenant_uuid and
+// reason inside err.payload (see client.js — it attaches the full body to
+// err.payload on non-2xx responses).
+export function recordGroupPayment(payload) {
+  const body = {}
+  for (const [k, v] of Object.entries(payload || {})) {
+    if (v === undefined || v === null || v === '') continue
+    body[k] = v
+  }
+  return api.post('/tenant-subscription-payment/record-group', body)
+}
+
 // Admin only.
 // opts: { subscription_start?, subscription_end? } — ISO date strings, both
 // optional. Providing either triggers the admin-override path on the backend
