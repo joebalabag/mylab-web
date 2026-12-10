@@ -57,17 +57,17 @@ export function uploadRenewal(payload) {
   return api.post('/tenant-subscription-payment/renewal', body)
 }
 
-// Super admin only. Atomically records one off-platform payment that activates
-// the SAME plan for 1..50 tenants in one transaction.
+// Super admin only. Atomically renews subscriptions for 1..50 tenants in one
+// off-platform payment. Each tenant renews its OWN current plan at its OWN
+// grandfathered price (tenants.current_subscription_plan_amount). No shared
+// plan uuid — the server derives each row's plan from the tenant snapshot.
 //
 // payload: {
-//   tenant_uuids: string[],                            // 1..50, unique
-//   subscription_plan_uuid: string,
+//   tenant_uuids: string[],                            // 1..50, unique; each must have current_subscription_plan_uuid
 //   allocations: Array<{
 //     tenant_uuid: string,
-//     amount_paid: number,
-//     subscription_start?: string,                     // 'YYYY-MM-DD'
-//     subscription_end?: string                        // 'YYYY-MM-DD'
+//     amount_paid: number,                             // defaults to tenant.current_subscription_plan_amount
+//     subscription_end?: string                        // 'YYYY-MM-DD' — end-date-only override
 //   }>,
 //   total_amount_paid: number,
 //   payment_attachment_url?: string,
@@ -79,7 +79,9 @@ export function uploadRenewal(payload) {
 //   ai_extraction?: any
 // }
 //
-// Returns: { payment_group_uuid, results: [...], warnings: [...] }
+// Returns: { payment_group_uuid, results: [...], warnings: [...] }.
+// Every row in results has activation_mode === 'renewed' (group flow is
+// renewal-only in v2).
 //
 // On validation failure, the thrown error carries blocking_tenant_uuid and
 // reason inside err.payload (see client.js — it attaches the full body to
