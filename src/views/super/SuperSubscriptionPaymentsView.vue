@@ -615,6 +615,28 @@ const detailShow    = ref(false)
 const detailLoading = ref(false)
 const detailError   = ref('')
 
+const siblings        = ref([])
+const siblingsOpen    = ref(false)
+const siblingsLoading = ref(false)
+
+async function loadSiblings(groupUuid) {
+  siblings.value = []
+  siblingsOpen.value = false
+  if (!groupUuid) return
+  siblingsLoading.value = true
+  try {
+    // Reuse the dashboard list and filter client-side by payment_group_uuid.
+    // A group is at most 50 rows; page_size=200 is plenty.
+    const res = await paymentsApi.listPayments({ page_size: 200 })
+    const all = Array.isArray(res?.results) ? res.results : []
+    siblings.value = all.filter(p => p.payment_group_uuid === groupUuid)
+  } catch {
+    siblings.value = []
+  } finally {
+    siblingsLoading.value = false
+  }
+}
+
 async function openView(p) {
   detailShow.value  = true
   detailError.value = ''
@@ -623,6 +645,11 @@ async function openView(p) {
   try {
     const full = await paymentsApi.viewPayment(p.uuid)
     detail.value = full || p
+    if (detail.value?.payment_group_uuid) {
+      await loadSiblings(detail.value.payment_group_uuid)
+    } else {
+      siblings.value = []
+    }
   } catch (e) {
     detailError.value = e?.message || 'Failed to load full payment record'
   } finally {
@@ -637,6 +664,8 @@ function closeView() {
   approveEnd.value   = ''
   rejectReason.value = ''
   voidReason.value   = ''
+  siblings.value = []
+  siblingsOpen.value = false
 }
 
 const receiptZoom = ref(1)
@@ -1261,6 +1290,43 @@ const filtersSummary = computed(() => {
         <!-- RIGHT: details + approve/reject controls -->
         <div class="space-y-4">
           <div class="grid grid-cols-2 gap-3">
+            <!-- Group chip + inline sibling list -->
+            <div v-if="detail.payment_group_uuid"
+                 class="col-span-2 rounded-lg border border-indigo-200 bg-indigo-50 p-3">
+              <button type="button"
+                      class="flex w-full items-center justify-between gap-2 text-left"
+                      @click="siblingsOpen = !siblingsOpen">
+                <span class="text-xs font-semibold text-indigo-800">
+                  📎 Part of a group of {{ siblings.length || '—' }}
+                  <span v-if="siblingsLoading" class="ml-1 text-indigo-500">loading…</span>
+                </span>
+                <svg viewBox="0 0 24 24" class="h-4 w-4 text-indigo-600 transition-transform"
+                     :class="siblingsOpen ? 'rotate-180' : ''"
+                     fill="none" stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+              <ul v-if="siblingsOpen && siblings.length"
+                  class="mt-2 space-y-1 border-t border-indigo-200 pt-2">
+                <li v-for="s in siblings" :key="s.uuid"
+                    class="flex items-center justify-between gap-2 text-xs"
+                    :class="s.uuid === detail.uuid ? 'font-semibold text-indigo-900' : 'text-slate-700'">
+                  <span class="min-w-0 flex-1 truncate">
+                    {{ s.tenant_display_name || tenantLabel(s.tenant_uuid) }}
+                  </span>
+                  <span class="font-mono">{{ money(s.amount_paid) }}</span>
+                  <span :class="statusBadgeClass(s.payment_status)" class="!text-[10px]">
+                    {{ statusLabel(s.payment_status) }}
+                  </span>
+                  <button v-if="s.uuid !== detail.uuid" type="button"
+                          class="text-[11px] font-semibold text-indigo-600 hover:underline"
+                          @click="openView(s)">
+                    Open
+                  </button>
+                </li>
+              </ul>
+            </div>
             <div class="rounded-lg border border-slate-100 bg-slate-50 p-3">
               <div class="text-[10px] uppercase tracking-widest text-slate-500">Tenant</div>
               <div class="mt-0.5 text-sm font-semibold text-slate-800">
