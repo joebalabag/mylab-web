@@ -370,7 +370,7 @@ const selectedRecordPlan = computed(() =>
 )
 
 // Default total_amount_paid to plan.price × N unless the admin has manually
-// edited it (totalIsDirty). The total watcher above handles re-splitting.
+// edited it (totalIsDirty). The total watcher below handles re-splitting.
 watch(() => recordForm.value.subscription_plan_uuid, (newUuid) => {
   if (!newUuid) return
   const plan = plans.items.find(p => p.uuid === newUuid)
