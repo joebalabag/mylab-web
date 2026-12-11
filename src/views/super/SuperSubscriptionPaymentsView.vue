@@ -18,6 +18,13 @@ function _localISO(d) {
   const pad = (n) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
+// Inverse of _localISO: parse a 'YYYY-MM-DD' as local midnight. `new Date(s)`
+// on a date-only string parses as UTC (per spec), which skews comparisons
+// against local-time dates by the TZ offset — 8h in Manila.
+function _parseLocalISODate(s) {
+  const [y, m, d] = String(s).split('-').map(Number)
+  return new Date(y, (m || 1) - 1, d || 1)
+}
 function daysAgoISO(days) {
   const d = new Date()
   d.setDate(d.getDate() - days)
@@ -475,7 +482,7 @@ function previewForTenant(tenant_uuid) {
     return { ...base, override: hasOverride }
   }
 
-  const newExpiry = new Date(alloc.subscription_end)
+  const newExpiry = _parseLocalISODate(alloc.subscription_end)
   // Baseline for "days added": the later of today and current expiry — matches
   // how the backend will compute the validity window.
   const baseMs = (curExpiry && curExpiry.getTime() > now.getTime())
