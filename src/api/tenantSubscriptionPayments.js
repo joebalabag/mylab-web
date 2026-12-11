@@ -57,6 +57,44 @@ export function uploadRenewal(payload) {
   return api.post('/tenant-subscription-payment/renewal', body)
 }
 
+// Super admin only. Atomically renews subscriptions for 1..50 tenants in one
+// off-platform payment. Each tenant renews its OWN current plan at its OWN
+// grandfathered price (tenants.current_subscription_plan_amount). No shared
+// plan uuid — the server derives each row's plan from the tenant snapshot.
+//
+// payload: {
+//   tenant_uuids: string[],                            // 1..50, unique; each must have current_subscription_plan_uuid
+//   allocations: Array<{
+//     tenant_uuid: string,
+//     amount_paid: number,                             // defaults to tenant.current_subscription_plan_amount
+//     subscription_end?: string                        // 'YYYY-MM-DD' — end-date-only override
+//   }>,
+//   total_amount_paid: number,
+//   payment_attachment_url?: string,
+//   payment_reference_number?: string,
+//   payee_account_number?: string,
+//   payment_method?: string,
+//   payment_method_name?: string,
+//   payment_datetime?: string,                         // ISO 8601
+//   ai_extraction?: any
+// }
+//
+// Returns: { payment_group_uuid, results: [...], warnings: [...] }.
+// Every row in results has activation_mode === 'renewed' (group flow is
+// renewal-only in v2).
+//
+// On validation failure, the thrown error carries blocking_tenant_uuid and
+// reason inside err.payload (see client.js — it attaches the full body to
+// err.payload on non-2xx responses).
+export function recordGroupPayment(payload) {
+  const body = {}
+  for (const [k, v] of Object.entries(payload || {})) {
+    if (v === undefined || v === null || v === '') continue
+    body[k] = v
+  }
+  return api.post('/tenant-subscription-payment/record-group', body)
+}
+
 // Admin only.
 // opts: { subscription_start?, subscription_end? } — ISO date strings, both
 // optional. Providing either triggers the admin-override path on the backend
