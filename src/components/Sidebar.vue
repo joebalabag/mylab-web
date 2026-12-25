@@ -81,7 +81,9 @@ const navGroups = [
       { to: '/reports/payment-summary', label: 'Payment Summary',      icon: 'card',    mainNav: 'reports', subNav: 'payment summary' },
       { to: '/reports/arrangements',    label: 'Arrangements',         icon: 'card',    mainNav: 'reports', subNav: 'arrangements' },
       { to: '/reports/test-analytics',  label: 'Test Analytics',       icon: 'flask',   mainNav: 'reports', subNav: 'test analytics' },
-      { to: '/reports/census',          label: 'Census',               icon: 'chart',   mainNav: 'reports', subNav: 'census' }
+      { to: '/reports/census',          label: 'Census',               icon: 'chart',   mainNav: 'reports', subNav: 'census' },
+      { to: '/reports/x-reading',       label: 'X-Reading',            icon: 'receipt', mainNav: 'reports', subNav: 'x-reading' },
+      { to: '/reports/z-reading',       label: 'Z-Reading',            icon: 'receipt', mainNav: 'reports', subNav: 'z-reading' }
     ]
   },
   {
@@ -90,7 +92,8 @@ const navGroups = [
       { to: '/users',           label: 'User Management', icon: 'users',   mainNav: 'user management' },
       { to: '/subscription',    label: 'Subscription',    icon: 'card',    mainNav: 'subscription' },
       { to: '/audit-logs',      label: 'Audit Logs',      icon: 'history', mainNav: 'audit log' },
-      { to: '/settings/tenant', label: 'Company Settings', icon: 'gear',    mainNav: 'store settings' }
+      { to: '/settings/tenant', label: 'Company Settings', icon: 'gear',    mainNav: 'store settings' },
+      { to: '/settings/terminals', label: 'Terminal Settings', icon: 'gear' }
     ]
   }
 ]

@@ -1,14 +1,20 @@
 <script setup>
-import { computed, onMounted, ref, watch, nextTick } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
 import { usePaymentsStore } from '../stores/payments'
 import { useDiscountsStore } from '../stores/discounts'
 import { useTenantStore } from '../stores/tenant'
 import { useAuthStore } from '../stores/auth'
+import { useTenantTerminalsStore } from '../stores/tenantTerminals'
+import { useActiveTerminalStore } from '../stores/activeTerminal'
+import { useCashOnHandStore } from '../stores/cashOnHand'
+import { useRouter } from 'vue-router'
 import Modal from '../components/Modal.vue'
 import EmptyState from '../components/EmptyState.vue'
 import SkeletonRows from '../components/SkeletonRows.vue'
 import RowActionMenu from '../components/RowActionMenu.vue'
 import MobileFilterBar from '../components/MobileFilterBar.vue'
+import TerminalPickerModal from '../components/TerminalPickerModal.vue'
+import CashOnHandGate from '../components/CashOnHandGate.vue'
 import { money, formatDateTime } from '../utils/format'
 import {
   PAYMENT_METHODS, PAYMENT_METHOD_LABELS,
@@ -17,6 +23,13 @@ import {
   viewPayment,
   resolveArrangement,
 } from '../api/payments'
+import {
+  printReceipt as routerPrintReceipt,
+  openCashDrawer as routerOpenCashDrawer,
+  isRegularPrinterType,
+  currentPrinterLabel,
+} from '../utils/printerRouter'
+import { assetUrl } from '../api/client'
 // listUnpaidCases / listUnpaidItems come from the store so they route
 // through Dexie when the station is offline (server-side joined queries
 // aren't reachable offline; the store rebuilds them from cached tables).
@@ -25,6 +38,152 @@ const payments  = usePaymentsStore()
 const discounts = useDiscountsStore()
 const tenant    = useTenantStore()
 const auth      = useAuthStore()
+const terminals = useTenantTerminalsStore()
+const activeTerminal = useActiveTerminalStore()
+const cashOnHand = useCashOnHandStore()
+const router   = useRouter()
+
+// ─── Cash-on-hand gate ───────────────────────────────────────────────────
+// Blocks payment submission until the cashier declares today's opening
+// float for the active terminal. Separate from the terminal picker: a
+// cashier can pick a terminal and still be un-opened for the shift.
+const cashGateModal = ref({ show: false, blocking: false })
+const cashGateInitial = ref(null)
+function todayISO() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+async function initCashGate() {
+  if (!activeTerminal.uuid) return
+  await cashOnHand.fetchForToday({
+    tenantUuid: auth.tenantUuid || '',
+    terminalUuid: activeTerminal.uuid,
+    userUuid: auth.user?.uuid || ''
+  })
+  if (!cashOnHand.isOpen) {
+    cashGateModal.value = { show: true, blocking: true }
+    cashGateInitial.value = null
+  }
+}
+function openCashGateForEdit() {
+  cashGateModal.value = { show: true, blocking: false }
+  cashGateInitial.value = cashOnHand.current
+}
+function closeCashGate() {
+  if (cashGateModal.value.blocking) return
+  cashGateModal.value = { show: false, blocking: false }
+  cashGateInitial.value = null
+}
+async function submitCashGate(payload) {
+  try {
+    if (cashGateInitial.value?.uuid) {
+      await cashOnHand.update(cashGateInitial.value.uuid, payload)
+      flash('Opening amount updated')
+    } else {
+      await cashOnHand.open({
+        tenantUuid: auth.tenantUuid || '',
+        terminalUuid: activeTerminal.uuid,
+        userUuid: auth.user?.uuid || '',
+        ...payload
+      })
+      flash('Shift opened')
+    }
+    cashGateModal.value = { show: false, blocking: false }
+    cashGateInitial.value = null
+  } catch (e) {
+    flashError(e, 'Failed to save opening amount')
+  }
+}
+
+// ─── Terminal assignment gate ────────────────────────────────────────────
+// A cashier station must be tagged to exactly one active terminal before any
+// payment can be taken. On mount: silent auto-assign when the tenant has
+// exactly one active terminal; otherwise surface a blocking picker modal.
+const terminalModal = ref({ show: false, blocking: false })
+const canManageTerminals = computed(() => {
+  if (auth.user?.type === 'admin') return true
+  const r = (auth.role || '').toLowerCase()
+  return r === 'admin' || r === 'manager'
+})
+const activeTerminalRecord = computed(() =>
+  terminals.items.find((t) => t.uuid === activeTerminal.uuid) || null
+)
+const activeTerminalIsLive = computed(
+  () => !!activeTerminalRecord.value && activeTerminalRecord.value.status === 'active'
+)
+
+// Per-browser paired-printer label. Driven by the printerRouter's local
+// pairing cache (WebUSB / BLE picker result or Spooler helper's picked
+// printer), keyed by the effective transport. Regular paper types coerce
+// the transport to 'spooler' — same rule the Terminal Settings form uses.
+// The bump ref lets the label re-evaluate after the operator pairs a new
+// device from Terminal Settings in another tab without needing a reload.
+const pairingBump = ref(0)
+const pairedPrinterLabel = computed(() => {
+  // eslint-disable-next-line no-unused-expressions
+  pairingBump.value
+  const terminal = activeTerminalRecord.value
+  if (!terminal) return ''
+  const effectiveConnection = isRegularPrinterType(terminal.printer_type)
+    ? 'spooler'
+    : terminal.printer_connection || 'usb'
+  return currentPrinterLabel(effectiveConnection) || ''
+})
+function onStoragePairingChange(e) {
+  // The router persists its pairing hints under localStorage keys that
+  // start with "mycart.printer." (ported verbatim from grocery for shared-
+  // helper compatibility). Only bump when one of those keys changed.
+  if (e?.key && String(e.key).startsWith('mycart.printer.')) pairingBump.value += 1
+}
+onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener('storage', onStoragePairingChange)
+})
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('storage', onStoragePairingChange)
+})
+
+async function initTerminalGate() {
+  activeTerminal.bind(auth.tenantUuid || tenant.current?.uuid || '')
+  try {
+    await terminals.fetch({ tenant_uuid: auth.tenantUuid || '', status: ['active'] })
+  } catch (_) { /* non-fatal — the modal still surfaces the empty state */ }
+  const activeList = terminals.items.filter((t) => t.status === 'active')
+  // Stored uuid still points at an active terminal → nothing to prompt.
+  if (activeTerminal.uuid && activeList.some((t) => t.uuid === activeTerminal.uuid)) {
+    const rec = activeList.find((t) => t.uuid === activeTerminal.uuid)
+    activeTerminal.hydrateRecord(rec)
+    return
+  }
+  // Exactly one active terminal → silent auto-assign.
+  if (activeList.length === 1) {
+    activeTerminal.setActive(activeList[0].uuid, activeList[0])
+    return
+  }
+  // Otherwise block the view until the cashier picks (or admins go add one).
+  terminalModal.value = { show: true, blocking: true }
+}
+
+function openTerminalPicker() {
+  terminalModal.value = { show: true, blocking: false }
+}
+
+function onTerminalSelected(t) {
+  activeTerminal.setActive(t.uuid, t)
+  terminalModal.value = { show: false, blocking: false }
+  // Switching stations invalidates the prior terminal's cash-on-hand scope —
+  // reset + re-probe so the gate reflects the new terminal's shift state.
+  cashOnHand.reset()
+  initCashGate()
+}
+
+function closeTerminalPicker() {
+  if (terminalModal.value.blocking) return
+  terminalModal.value = { show: false, blocking: false }
+}
+
+function goToTerminalsAdmin() {
+  router.push({ path: '/settings/tenant', query: { tab: 'terminals' } })
+}
 
 const search        = ref('')
 const methodFilter  = ref('')
@@ -64,6 +223,11 @@ async function loadDiscounts() {
   try { await discounts.fetch({ page_number: 0, page_size: 500 }) } catch (e) { /* non-fatal */ }
 }
 onMounted(async () => {
+  // Terminal gate runs first so the picker modal is up before the main
+  // table resolves — avoids a flash of the payments list behind a blocker.
+  // Cash-on-hand gate runs after because its scope needs the chosen terminal.
+  await initTerminalGate()
+  await initCashGate()
   await Promise.all([loadPayments(), loadDiscounts()])
 })
 
@@ -335,12 +499,31 @@ function askCreatePayment() {
   showConfirm.value = true
 }
 async function doCreatePayment() {
+  // Mid-session guard: the station's terminal could have been deactivated
+  // from another browser between mount and submit. Refuse the create and
+  // re-open the picker so the operator picks an active terminal.
+  if (!activeTerminalIsLive.value) {
+    showConfirm.value = false
+    paymentError.value = 'Assign an active terminal to continue.'
+    terminalModal.value = { show: true, blocking: true }
+    return
+  }
+  // No shift is open yet — refuse and surface the cash-on-hand modal
+  // (blocking) so the cashier declares the opening float now.
+  if (!cashOnHand.isOpen) {
+    showConfirm.value = false
+    paymentError.value = 'Declare today’s opening amount to continue.'
+    cashGateModal.value = { show: true, blocking: true }
+    cashGateInitial.value = null
+    return
+  }
   showConfirm.value = false
   paymentSubmitting.value = true
   try {
     const payload = {
       tenant_uuid: auth.tenantUuid || undefined,
       patient_case_uuid: paymentCase.value.case_uuid,
+      terminal_uuid: activeTerminal.uuid,
       items: selectedPaymentItems.value.map(i => ({
         patient_requisition_item_uuid: i.uuid,
       })),
@@ -360,7 +543,10 @@ async function doCreatePayment() {
     flash(`Payment ${created?.payment_number} created`)
     showPaymentForm.value = false
     await loadPayments()
-    if (created?.uuid) openReceipt(created)
+    // Silent post-create: no preview modal. Auto-print still fires through
+    // the terminal's printer config. Operators who need to see / re-print
+    // a receipt use the "View / Reprint receipt" row action.
+    if (created?.uuid) postCreateReceipt(created)
   } catch (e) {
     paymentError.value = e?.message || 'Failed to create payment'
   } finally {
@@ -399,27 +585,88 @@ async function openReceipt(paymentRowOrUuid) {
     receiptLoading.value = false
   }
 }
+
+// Silent counterpart to openReceipt used by the post-create path: fetches
+// the fresh receipt so printReceipt has something to work with, triggers
+// the auto-print when the terminal is configured for it, but never opens
+// the preview modal — the cashier stays in the list view and can move on.
+//
+// Auto-print is suppressed when no printer is paired on this browser. The
+// success toast from doCreatePayment is enough confirmation — surfacing
+// a transport error or the browser's print dialog here would be noise.
+// Operators can still reprint explicitly via the row-action menu.
+async function postCreateReceipt(paymentRowOrUuid) {
+  const uuid = typeof paymentRowOrUuid === 'string' ? paymentRowOrUuid : paymentRowOrUuid.uuid
+  try {
+    receipt.value = await viewPayment(uuid)
+    if (!receipt.value) return
+    if (!activeTerminalRecord.value?.auto_print_receipt) return
+    if (!pairedPrinterLabel.value) return
+    nextTick(() => { printReceipt() })
+  } catch (e) {
+    flashError(e, 'Could not load receipt for auto-print')
+  }
+}
 function closeReceipt() {
   showReceipt.value = false
   receipt.value = null
 }
-function printReceipt() {
-  // Add a body flag so the @media print rules (see <style> at the bottom of
-  // this file) know they should apply. The rules are scoped to
-  // `body.printing-receipt` on purpose — the previous unscoped `body *`
-  // visibility hack leaked into any other print flow that shared the app's
-  // stylesheets, most notably the LaboratoryView / TestItemsView print
-  // popup, which came out white because everything got hidden.
-  if (typeof document !== 'undefined') {
-    document.body.classList.add('printing-receipt')
-    const clear = () => {
-      document.body.classList.remove('printing-receipt')
-      window.removeEventListener('afterprint', clear)
-    }
-    window.addEventListener('afterprint', clear)
-    // Safety net — some browsers skip afterprint on cancel.
-    setTimeout(clear, 30000)
+async function printReceipt() {
+  if (!receipt.value) return
+  const terminal = activeTerminalRecord.value
+  // No terminal in context → fall back to the browser dialog so the receipt
+  // still prints even if something went wrong with the terminal gate.
+  if (!terminal) {
+    return legacyBrowserPrint()
   }
+  const printerCfg = {
+    printerType:       terminal.printer_type,
+    printerConnection: terminal.printer_connection,
+    receiptCopies:     Number(terminal.receipt_copies) || 1,
+  }
+  try {
+    await routerPrintReceipt(receipt.value, tenant.current, printerCfg, {
+      copies:     printerCfg.receiptCopies,
+      openDrawer: !!terminal.open_cash_drawer && receipt.value.payment_method === 'cash',
+      assetUrl,
+      connection: printerCfg.printerConnection,
+    })
+    flash('Printed ✓')
+  } catch (e) {
+    // Router failure is non-fatal — fall back to the browser dialog so the
+    // cashier isn't stranded. The utils log their own error already.
+    flash(e?.message || 'Printer error, falling back to browser print', 'rose')
+    legacyBrowserPrint()
+  }
+}
+
+// Legacy browser-print path — preserved so we can fall back when there's no
+// terminal in context or when the router throws (helper offline + no WebUSB
+// paired, etc.). Scoped to `body.printing-receipt` on purpose — the previous
+// unscoped `body *` visibility hack leaked into any other print flow that
+// shared the app's stylesheets (LaboratoryView / TestItemsView popups came
+// out white because everything got hidden).
+function legacyBrowserPrint() {
+  if (typeof document === 'undefined') return
+  // Apply thermal-width body classes when the active terminal is a thermal
+  // printer so the browser dialog narrows the sheet to roll width and flips
+  // to a monospace layout. Regular paper sizes keep the half short-bond
+  // layout untouched.
+  const t = activeTerminalRecord.value
+  const paperClass =
+    t?.printer_type === 'thermal_58mm' ? 'print-thermal-58' :
+    t?.printer_type === 'thermal_80mm' ? 'print-thermal-80' :
+    ''
+  document.body.classList.add('printing-receipt')
+  if (paperClass) document.body.classList.add(paperClass)
+  const clear = () => {
+    document.body.classList.remove('printing-receipt')
+    if (paperClass) document.body.classList.remove(paperClass)
+    window.removeEventListener('afterprint', clear)
+  }
+  window.addEventListener('afterprint', clear)
+  // Safety net — some browsers skip afterprint on cancel.
+  setTimeout(clear, 30000)
   nextTick(() => window.print())
 }
 
@@ -562,7 +809,7 @@ function methodBadge(m) {
 
 <template>
   <div class="flex h-full flex-col gap-4">
-    <div class="grid grid-cols-2 gap-3 shrink-0">
+    <div class="grid grid-cols-2 gap-3 shrink-0 md:grid-cols-4">
       <div class="card"><div class="card-body">
         <div class="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500">Payments</div>
         <div class="mt-1 text-2xl font-bold">{{ totalCount }}</div>
@@ -571,6 +818,85 @@ function methodBadge(m) {
         <div class="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400 dark:text-slate-500 dark:text-slate-400 dark:text-slate-500">Completed</div>
         <div class="mt-1 text-2xl font-bold text-emerald-600">{{ completedCount }}</div>
       </div></div>
+      <!-- Terminal stat card — doubles as a click target for re-picking.
+           Lives in the summary row (not the card-header) per the operator's
+           request so terminal + opening amount sit side by side. -->
+      <button
+        type="button"
+        class="card text-left transition hover:border-brand-300 hover:bg-brand-50/60"
+        :title="activeTerminalIsLive ? 'Click to switch terminal' : 'No terminal assigned'"
+        @click="openTerminalPicker"
+      >
+        <div class="card-body">
+          <div class="flex items-center justify-between">
+            <div class="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Terminal</div>
+            <span
+              class="inline-block h-1.5 w-1.5 rounded-full"
+              :class="activeTerminalIsLive ? 'bg-emerald-500' : 'bg-slate-300'"
+            ></span>
+          </div>
+          <div class="mt-1 text-2xl font-bold">
+            <template v-if="activeTerminalIsLive">
+              #{{ activeTerminalRecord?.terminal_number }}
+            </template>
+            <template v-else>—</template>
+          </div>
+          <div class="mt-0.5 truncate text-[11px] text-slate-500">
+            <template v-if="activeTerminalIsLive && activeTerminalRecord?.printer_name">
+              {{ activeTerminalRecord.printer_name }}
+            </template>
+            <template v-else-if="activeTerminalIsLive">
+              Click to switch
+            </template>
+            <template v-else>
+              Not assigned
+            </template>
+          </div>
+          <!-- Per-browser paired-printer label. Only rendered when the
+               local printerRouter cache has a pairing for this terminal's
+               effective transport — otherwise the slot stays empty so
+               the two-line card doesn't grow into empty space. -->
+          <div
+            v-if="activeTerminalIsLive && pairedPrinterLabel"
+            class="mt-0.5 truncate text-[10px] text-slate-500"
+          >
+            <span class="font-semibold">Paired on this browser:</span>
+            <span class="ml-1 font-mono">{{ pairedPrinterLabel }}</span>
+          </div>
+        </div>
+      </button>
+      <!-- Cash-on-hand stat card — shows today's opening float on this
+           terminal + opens the edit modal when clicked (non-blocking). -->
+      <button
+        type="button"
+        class="card text-left transition hover:border-brand-300 hover:bg-brand-50/60"
+        :title="cashOnHand.isOpen ? 'Click to adjust today’s opening amount' : 'Declare opening amount'"
+        @click="openCashGateForEdit"
+      >
+        <div class="card-body">
+          <div class="flex items-center justify-between">
+            <div class="text-xs font-semibold uppercase text-slate-500 dark:text-slate-400">Cash on Hand</div>
+            <span
+              class="inline-block h-1.5 w-1.5 rounded-full"
+              :class="cashOnHand.isOpen ? 'bg-emerald-500' : 'bg-amber-400'"
+            ></span>
+          </div>
+          <div class="mt-1 text-2xl font-bold tabular-nums">
+            <template v-if="cashOnHand.isOpen">
+              {{ money(cashOnHand.openingAmount) }}
+            </template>
+            <template v-else>—</template>
+          </div>
+          <div class="mt-0.5 text-[11px] text-slate-500">
+            <template v-if="cashOnHand.isOpen">
+              Today’s opening float
+            </template>
+            <template v-else>
+              Shift not opened
+            </template>
+          </div>
+        </div>
+      </button>
     </div>
 
     <div class="card flex flex-1 min-h-0 flex-col overflow-hidden">
@@ -1404,6 +1730,35 @@ function methodBadge(m) {
         </button>
       </template>
     </Modal>
+
+    <!-- Terminal assignment gate. Blocking on mount when the station has no
+         active terminal selected; non-blocking when invoked via the badge
+         ("switch terminal"). Zero-terminal tenants get an admin redirect. -->
+    <TerminalPickerModal
+      :show="terminalModal.show"
+      :blocking="terminalModal.blocking"
+      :terminals="terminals.items"
+      :selected-uuid="activeTerminal.uuid"
+      :can-manage="canManageTerminals"
+      @close="closeTerminalPicker"
+      @select="onTerminalSelected"
+      @manage="goToTerminalsAdmin"
+    />
+
+    <!-- Cash-on-hand gate. Blocking on cashier mount when no shift is open
+         on this terminal; non-blocking when invoked from the Cash on Hand
+         summary card (edit / top-up flow). -->
+    <CashOnHandGate
+      :show="cashGateModal.show"
+      :blocking="cashGateModal.blocking"
+      :initial="cashGateInitial"
+      :terminal-label="activeTerminalRecord ? `#${activeTerminalRecord.terminal_number}` : ''"
+      :cashier-label="auth.user?.name || auth.user?.username || ''"
+      :business-date="todayISO()"
+      :submitting="cashOnHand.saving"
+      @close="closeCashGate"
+      @submit="submitCashGate"
+    />
   </div>
 </template>
 
@@ -1482,5 +1837,64 @@ function methodBadge(m) {
     page-break-inside: avoid;
   }
   @page { size: 5.5in 8.5in; margin: 0.3in; }
+
+  /* ─── Thermal overrides ───────────────────────────────────────────────
+     When the active terminal is a thermal printer, the browser-fallback
+     print path narrows the same .receipt-sheet table to roll width and
+     flips to a monospace layout. ESC/POS (the primary thermal transport)
+     doesn't hit CSS at all — the router builds the byte stream from the
+     sale object — so these rules only matter when the helper is offline
+     AND no WebUSB/BLE pairing is available. Applied in combination with
+     `.printing-receipt`: `body.printing-receipt.print-thermal-58`. */
+  body.printing-receipt.print-thermal-58 .receipt-sheet,
+  body.printing-receipt.print-thermal-80 .receipt-sheet {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+    font-size: 10px !important;
+    line-height: 1.25 !important;
+  }
+  body.printing-receipt.print-thermal-58 .receipt-sheet {
+    width: 58mm !important;
+  }
+  body.printing-receipt.print-thermal-80 .receipt-sheet {
+    width: 80mm !important;
+  }
+  /* Thermal rolls hate wrapped text being cut by white-space:nowrap +
+     overflow:hidden — the regular-paper layout truncates long item names
+     but a thermal slip should wrap them onto the next line instead. */
+  body.printing-receipt.print-thermal-58 .receipt-grid td,
+  body.printing-receipt.print-thermal-80 .receipt-grid td {
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    padding: 0 2px !important;
+  }
+  body.printing-receipt.print-thermal-58 { }
+  body.printing-receipt.print-thermal-80 { }
+}
+@media print {
+  body.printing-receipt.print-thermal-58 {
+    /* Single-column continuous paper — no fixed page height; rely on the
+       printer driver to cut when content ends. 58mm roll width. */
+  }
+  /* @page overrides need to live outside the compound body selector because
+     @page can't be nested under element selectors. The regular-paper @page
+     (5.5in 8.5in) above is overridden here when a thermal body class is
+     also present via CSS cascade — same specificity, later wins. */
+}
+@media print {
+  /* Thermal @page — these sit AFTER the regular-paper @page above so they
+     win on cascade when the thermal body class is live. @page doesn't
+     match body class selectors directly, so we duplicate the whole
+     @media-print block guarded by :has() (supported in evergreen
+     browsers Chrome 105+, Safari 15.4+, which the lab app targets). */
+  html:has(body.printing-receipt.print-thermal-58) {
+    /* no-op — placeholder so build parsers don't collapse the block */
+  }
+}
+@media print {
+  @page thermal58 { size: 58mm auto; margin: 2mm; }
+  @page thermal80 { size: 80mm auto; margin: 2mm; }
+  body.printing-receipt.print-thermal-58 { page: thermal58; }
+  body.printing-receipt.print-thermal-80 { page: thermal80; }
 }
 </style>
