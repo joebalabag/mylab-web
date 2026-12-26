@@ -256,6 +256,13 @@ async function pairPrinter() {
       : 'No printers reported by the helper — is it running?'
     return
   }
+  // Network mode has no pairing — the printer is addressed by (IP, port)
+  // from the terminal record. Guide the operator to the two input fields
+  // instead of showing a pointless "nothing to pair" error.
+  if (effectiveConnection.value === 'network') {
+    testPrintStatus.value = 'Network mode has no pairing — set the printer IP + port below, save, then Test Print.'
+    return
+  }
   try {
     await ensurePrinter({ requestPair: true }, effectiveConnection.value)
     refreshPairedLabel()
@@ -331,16 +338,23 @@ async function testPrint() {
     const printerCfg = {
       printerType: draft.printer_type,
       printerConnection: effectiveConnection.value,
-      receiptCopies: Number(draft.receipt_copies) || 1
+      receiptCopies: Number(draft.receipt_copies) || 1,
+      printerIp: effectiveConnection.value === 'network' ? (draft.printer_ip || null) : null,
+      printerPort: effectiveConnection.value === 'network' ? (Number(draft.printer_port) || null) : null,
     }
+    const extras = { printerIp: printerCfg.printerIp, printerPort: printerCfg.printerPort }
     // For unpaired thermal printers, printReceipt's ensurePrinter call
     // won't succeed until we request a pair — try silent first, then
-    // interactive. Regular printers via spooler never need this dance.
-    if (!isRegular.value) {
+    // interactive. Regular printers via spooler and network mode via the
+    // helper have no pairing concept and skip the dance.
+    const needsPairing = !isRegular.value
+      && effectiveConnection.value !== 'spooler'
+      && effectiveConnection.value !== 'network'
+    if (needsPairing) {
       try {
-        await ensurePrinter({ requestPair: false }, effectiveConnection.value)
+        await ensurePrinter({ requestPair: false }, effectiveConnection.value, extras)
       } catch (_) {
-        await ensurePrinter({ requestPair: true }, effectiveConnection.value)
+        await ensurePrinter({ requestPair: true }, effectiveConnection.value, extras)
         refreshPairedLabel()
       }
     }
@@ -374,16 +388,26 @@ async function openDrawer() {
   openingDrawer.value = true
   testPrintStatus.value = ''
   try {
-    try {
-      await ensurePrinter({ requestPair: false }, effectiveConnection.value)
-    } catch (_) {
-      await ensurePrinter({ requestPair: true }, effectiveConnection.value)
-      refreshPairedLabel()
+    const extras = {
+      printerIp: effectiveConnection.value === 'network' ? (draft.printer_ip || null) : null,
+      printerPort: effectiveConnection.value === 'network' ? (Number(draft.printer_port) || null) : null,
+    }
+    const needsPairing = effectiveConnection.value !== 'spooler'
+      && effectiveConnection.value !== 'network'
+    if (needsPairing) {
+      try {
+        await ensurePrinter({ requestPair: false }, effectiveConnection.value, extras)
+      } catch (_) {
+        await ensurePrinter({ requestPair: true }, effectiveConnection.value, extras)
+        refreshPairedLabel()
+      }
     }
     await openCashDrawer(
       {
         printerType: draft.printer_type,
-        printerConnection: effectiveConnection.value
+        printerConnection: effectiveConnection.value,
+        printerIp: extras.printerIp,
+        printerPort: extras.printerPort,
       },
       { connection: effectiveConnection.value }
     )

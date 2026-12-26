@@ -175,7 +175,9 @@ function buildPrinterCfg() {
     printerCfg: {
       printerType: terminal.printer_type,
       printerConnection: terminal.printer_connection,
-      receiptCopies: Number(terminal.receipt_copies) || 1
+      receiptCopies: Number(terminal.receipt_copies) || 1,
+      printerIp: terminal.printer_ip || null,
+      printerPort: Number(terminal.printer_port) || null,
     }
   }
 }
