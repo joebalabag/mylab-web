@@ -18,6 +18,8 @@
 import * as usb from './webusbPrinter'
 import * as ble from './blePrinter'
 import * as spooler from './spoolerPrinter'
+import * as networkBackend from './networkPrinter'
+import * as serialBackend from './serialPrinter'
 import {
   buildReceiptBytes, buildOpenDrawerBytes, buildReadingBytes,
   buildXZReadingBytes,
@@ -31,14 +33,17 @@ export function isRegularPrinterType(printerType) {
   return String(printerType || '').startsWith('regular_')
 }
 
-// Map any connection value to a concrete backend. WebUSB is the fallback
-// for unrecognized values ('browser', 'network') until those paths are
-// wired up. 'spooler' talks to the localhost helper (POS Print Helper)
-// and is the "no Zadig on Windows" path for USB thermal printers.
+// Map any connection value to a concrete backend. 'spooler' and 'network'
+// both talk to the localhost helper (POS Print Helper); 'serial' uses
+// Web Serial (navigator.serial, no helper). WebUSB stays the final
+// fallback — unknown values should never happen in practice (the terminal
+// DTO enum guards it), but a known transport beats an undefined call.
 function pickBackend(connection) {
   const conn = connection ?? 'usb'
   if (conn === 'bluetooth') return ble
   if (conn === 'spooler') return spooler
+  if (conn === 'network') return networkBackend
+  if (conn === 'serial') return serialBackend
   return usb
 }
 
@@ -46,15 +51,22 @@ export function isSupported(connection) {
   const be = pickBackend(connection)
   if (be === ble) return ble.isSupported()
   if (be === spooler) return spooler.isSupported()
+  if (be === networkBackend) return networkBackend.isSupported()
+  if (be === serialBackend) return serialBackend.isSupported()
   return usb.isWebUSBSupported()
 }
 
 // Re-export the spooler's async liveness probe so Terminal Settings can call
-// it directly to render a live "helper detected" pill.
+// it directly to render a live "helper detected" pill. Network mode uses
+// the same helper, so the spooler probe doubles as the network probe.
 export { probeHelper as probeSpoolerHelper } from './spoolerPrinter'
 
-export function currentPrinterLabel(connection) {
-  return pickBackend(connection).currentPrinterLabel()
+export function currentPrinterLabel(connection, extras) {
+  const be = pickBackend(connection)
+  // Network's label is derived from extras (host:port on the terminal
+  // record) rather than from paired-device state; every other backend
+  // ignores the argument.
+  return be.currentPrinterLabel ? be.currentPrinterLabel(extras) : ''
 }
 
 export function activePrinterKey(connection) {
@@ -66,12 +78,15 @@ export function clearPairing(connection) {
   return pickBackend(connection).clearPairing()
 }
 
-export function ensurePrinter(opts = {}, connection) {
-  return pickBackend(connection).ensurePrinter(opts)
+// `extras` carries transport-specific values the caller sourced from the
+// terminal record: { printerIp, printerPort } today. Backends that don't
+// need it ignore the argument.
+export function ensurePrinter(opts = {}, connection, extras) {
+  return pickBackend(connection).ensurePrinter(opts, extras)
 }
 
-export function sendBytes(bytes, connection) {
-  return pickBackend(connection).sendBytes(bytes)
+export function sendBytes(bytes, connection, extras) {
+  return pickBackend(connection).sendBytes(bytes, extras)
 }
 
 export async function listPairedPrinters(connection) {
@@ -133,14 +148,15 @@ export async function printReceipt(receipt, tenant, printerCfg, opts = {}) {
   }
 
   // ESC/POS path.
-  await ensurePrinter({ requestPair: false }, connection)
+  const extras = extrasFromCfg(printerCfg)
+  await ensurePrinter({ requestPair: false }, connection, extras)
   const logoBits = await loadLogoForRenderer(tenant, printerCfg, assetUrl)
   const bytes = buildReceiptBytes(receipt, tenant, printerCfg, {
     copies: opts.copies,
     openDrawer: !!opts.openDrawer,
     logoBytes: logoBits?.escposLogo || null
   })
-  return sendBytes(bytes, connection)
+  return sendBytes(bytes, connection, extras)
 }
 
 /**
@@ -158,9 +174,10 @@ export async function printReading(payload, tenant, printerCfg, opts = {}) {
     return spooler.sendPdfBytes(pdf)
   }
 
-  await ensurePrinter({ requestPair: false }, connection)
+  const extras = extrasFromCfg(printerCfg)
+  await ensurePrinter({ requestPair: false }, connection, extras)
   const bytes = buildReadingBytes(payload, tenant, printerCfg, { copies: opts.copies })
-  return sendBytes(bytes, connection)
+  return sendBytes(bytes, connection, extras)
 }
 
 /**
@@ -198,7 +215,8 @@ export async function printXZReading(payload, tenant, printerCfg, opts = {}) {
     return spooler.sendPdfBytes(pdf)
   }
 
-  await ensurePrinter({ requestPair: false }, connection)
+  const extras = extrasFromCfg(printerCfg)
+  await ensurePrinter({ requestPair: false }, connection, extras)
   const bytes = buildXZReadingBytes(payload, tenant, {
     reportType: opts.reportType,
     openingCash: opts.openingCash,
@@ -207,7 +225,7 @@ export async function printXZReading(payload, tenant, printerCfg, opts = {}) {
     printer: printerCfg,
     copies
   })
-  return sendBytes(bytes, connection)
+  return sendBytes(bytes, connection, extras)
 }
 
 /**
@@ -217,6 +235,17 @@ export async function printXZReading(payload, tenant, printerCfg, opts = {}) {
 export async function openCashDrawer(printerCfg, opts = {}) {
   if (isRegularPrinterType(printerCfg?.printerType)) return null
   const connection = opts.connection ?? printerCfg?.printerConnection
-  await ensurePrinter({ requestPair: false }, connection)
-  return sendBytes(buildOpenDrawerBytes(), connection)
+  const extras = extrasFromCfg(printerCfg)
+  await ensurePrinter({ requestPair: false }, connection, extras)
+  return sendBytes(buildOpenDrawerBytes(), connection, extras)
+}
+
+// Pull the transport-specific pass-through values off a printerCfg so we
+// don't repeat the mapping in every dispatcher. Everyone ignores keys
+// their backend doesn't care about.
+function extrasFromCfg(printerCfg) {
+  return {
+    printerIp: printerCfg?.printerIp ?? null,
+    printerPort: printerCfg?.printerPort ?? null,
+  }
 }

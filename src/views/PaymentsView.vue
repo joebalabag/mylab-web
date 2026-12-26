@@ -623,6 +623,8 @@ async function printReceipt() {
     printerType:       terminal.printer_type,
     printerConnection: terminal.printer_connection,
     receiptCopies:     Number(terminal.receipt_copies) || 1,
+    printerIp:         terminal.printer_ip || null,
+    printerPort:       Number(terminal.printer_port) || null,
   }
   try {
     await routerPrintReceipt(receipt.value, tenant.current, printerCfg, {
