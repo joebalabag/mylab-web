@@ -30,6 +30,17 @@ function withYear(f = {}) {
   if (f.year)  q.year        = f.year
   return q
 }
+// X/Z-Reading params — shift snapshot keyed on terminal + cashier +
+// business_date. Admin override still applies.
+function withShift(f = {}) {
+  const q = {}
+  const tenant = f.tenant_uuid || adminTenantOverride
+  if (tenant)             q.tenant_uuid   = tenant
+  if (f.terminal_uuid)    q.terminal_uuid = f.terminal_uuid
+  if (f.cashier_uuid)     q.cashier_uuid  = f.cashier_uuid
+  if (f.business_date)    q.business_date = f.business_date
+  return q
+}
 
 export const getSummaryReport       = (f) => api.get('/reports/summary',                  { query: withRange(f) })
 export const getMonthlySalesReport  = (f) => api.get('/reports/monthly-sales',            { query: withYear(f) })
@@ -47,3 +58,6 @@ export const getTestVolumeReport    = (f) => api.get('/reports/test-analytics/vo
 export const getTestCategoriesReport= (f) => api.get('/reports/test-analytics/categories',{ query: withRange(f) })
 export const getTestTATReport       = (f) => api.get('/reports/test-analytics/tat',       { query: withRange(f) })
 export const getCensusReport        = (f) => api.get('/reports/census',                   { query: withRange(f) })
+// X and Z share the same endpoint — Z adds the shift-close action client-side
+// via the cashOnHand store, not a separate GET.
+export const getXReading            = (f) => api.get('/reports/x-reading',                { query: withShift(f) })

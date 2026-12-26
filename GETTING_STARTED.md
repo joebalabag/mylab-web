@@ -100,6 +100,12 @@ You'll land on **Welcome** (`/home`). From there, the **Setup Readiness**
 tile walks you through the same steps in-app — every remaining task in this
 guide is deep-linked from there.
 
+> 📌 **Terminal #1 is already waiting for you.** New labs are auto-
+> provisioned with a default cashier station called **Terminal #1** so
+> the Cashier screen works from the first sign-in. Open **Company
+> Settings → Terminals** any time to rename it, pair a printer, or
+> add more stations.
+
 ---
 
 ## Step 4 · Set up your lab profile

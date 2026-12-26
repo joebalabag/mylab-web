@@ -153,7 +153,8 @@ src/
 │   ├── userAccess.js
 │   ├── setupReadiness.js      # /setup-readiness/status
 │   ├── publicRegistration.js  # /public/tenant/register + verify + resend-verification
-│   ├── reports.js             # 12 report endpoints
+│   ├── tenantTerminals.js     # /tenant-terminal/* (per-tenant cashier stations)
+│   ├── reports.js             # 13 report endpoints (incl. /reports/x-reading for X/Z)
 │   └── analytics.js           # dashboard widgets
 ├── stores/                    # Pinia stores (Options syntax)
 │   ├── auth.js                # JWT + user + access matrix
@@ -164,6 +165,9 @@ src/
 │   ├── patients.js, patientCases.js, testItems.js, itemPackages.js,
 │   ├── itemCategories.js, itemGroups.js, discounts.js, expenses.js,
 │   ├── payments.js, laboratory.js
+│   ├── tenantTerminals.js     # terminal CRUD list for the current tenant
+│   ├── activeTerminal.js      # per-browser cashier-terminal selection (localStorage)
+│   ├── cashOnHand.js          # per-shift opening float / closing cash (localStorage)
 │   ├── users.js, doctors.js, accessTemplate.js
 │   └── warnings.js            # response-envelope warnings queue
 ├── router/index.js            # route table + auth + access + plan guards
@@ -183,16 +187,21 @@ src/
 │   ├── TestItemsView.vue, ItemPackagesView.vue,
 │   ├── ItemCategoriesView.vue, ItemGroupsView.vue
 │   ├── DiscountsView.vue, ExpensesView.vue, UsersView.vue
-│   ├── TenantSettingsView.vue
+│   ├── TenantSettingsView.vue # includes a Terminals tab (CRUD section)
+│   ├── TerminalSettingsView.vue # /settings/terminals — per-terminal printer config + sample preview
 │   ├── SubscriptionView.vue
 │   ├── Register*.vue, VerifyView.vue
-│   ├── reports/               # 12 report screens
+│   ├── reports/               # 13 report screens (incl. XReadingReportView, ZReadingReportView)
 │   └── super/                 # SuperTenants, SuperPlans, SuperPayments, SuperUsers, …
 ├── components/
 │   ├── Sidebar.vue, Topbar.vue, SuperAdminSidebar.vue
 │   ├── Modal.vue, ConfirmDialog.vue, HelpModal.vue
 │   ├── LabReportPrintable.vue # shared print template (logo, header, results, sigs, QR)
 │   ├── SubscriptionExpiredGate.vue
+│   ├── TerminalPickerModal.vue        # blocking modal on /cashier when no active terminal is cached
+│   ├── CashOnHandGate.vue             # blocking opening-float modal before first payment of the shift
+│   ├── TenantSettingsTerminalsSection.vue # Company Settings → Terminals tab contents
+│   ├── SampleReceiptPreview.vue       # live sample-print preview on Terminal Settings
 │   ├── LineChart.vue, BarChart.vue, DoughnutChart.vue, StatCard.vue
 │   ├── PaginationBar.vue, EmptyState.vue, SkeletonRows.vue, RowActionMenu.vue
 │   ├── WarningsToast.vue, ChangePasswordDialog.vue, MobileFilterBar.vue
@@ -206,6 +215,10 @@ src/
 │   ├── refFormat.js           # invoice / requisition number helpers
 │   ├── timezones.js           # timezone helpers (PH default)
 │   ├── generate.js
+│   ├── printerRouter.js       # multiplex WebUSB / BLE / spooler / network / serial
+│   ├── escpos.js              # ESC/POS thermal receipt builder (58/80mm)
+│   ├── receiptPdf.js          # jsPDF receipts in A4 / Letter / short bond
+│   ├── webusbPrinter.js, blePrinter.js, spoolerPrinter.js
 │   └── paypalSdk.js           # PayPal SDK loader (conditional)
 ├── assets/
 │   ├── mylab-icon.png         # square icon (sidebar, PWA source)
@@ -280,7 +293,7 @@ Three URL groups with disjoint chrome:
 | Prefix | Layout | Login route | Token key | Notes |
 |---|---|---|---|---|
 | `/`, `/login`, `/register/*`, `/verify`, `/welcome`, `/lab/view` | none / minimal | — | — | Public: marketing landing, tenant registration + verification flow, QR-linked read-only lab report. |
-| `/home`, `/dashboard`, `/patients`, `/patient-cases`, `/cashier`, `/laboratory`, `/test-items`, `/item-*`, `/discounts`, `/expenses`, `/users`, `/settings/tenant`, `/subscription`, `/reports/*` | `MainLayout` (Sidebar + Topbar + SubscriptionExpiredGate) | `/login` | `pos_token` | Tenant staff. `/home` is the always-visible landing (`WelcomeView`). |
+| `/home`, `/dashboard`, `/patients`, `/patient-cases`, `/cashier`, `/laboratory`, `/test-items`, `/item-*`, `/discounts`, `/expenses`, `/users`, `/settings/tenant`, `/settings/terminals`, `/subscription`, `/reports/*` | `MainLayout` (Sidebar + Topbar + SubscriptionExpiredGate) | `/login` | `pos_token` | Tenant staff. `/home` is the always-visible landing (`WelcomeView`). New tenants are auto-provisioned with Terminal #1 at registration (server-side) so `/cashier` works from the first login. |
 | `/super/*` | `SuperAdminLayout` | `/super/login` | `pos_super_token` | Platform admin — independent auth store. |
 
 ## Auth model

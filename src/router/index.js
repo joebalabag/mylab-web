@@ -140,6 +140,11 @@ const routes = [
       { path: 'setup-readiness', name: 'setup-readiness', meta: { mainNav: 'setup readiness' }, component: () => import('../views/SetupReadinessView.vue') },
       { path: 'users',        name: 'users',           meta: { mainNav: 'user management' }, component: () => import('../views/UsersView.vue') },
       { path: 'settings/tenant', name: 'tenant-settings', meta: { mainNav: 'store settings' }, component: () => import('../views/TenantSettingsView.vue') },
+      // No `meta.mainNav` yet — the real `terminal settings` access grant
+      // is seeded by the backend module. Until then, the router guard would
+      // bounce the user to /home. Re-add `mainNav: 'terminal settings'`
+      // (route + sidebar) once the access-template seed lands.
+      { path: 'settings/terminals', name: 'terminal-settings', component: () => import('../views/TerminalSettingsView.vue') },
       { path: 'subscription', name: 'subscription',    meta: { mainNav: 'subscription' },   component: () => import('../views/SubscriptionView.vue') },
       { path: 'audit-logs',   name: 'audit-logs',      meta: { mainNav: 'audit log' },      component: () => import('../views/AuditLogsView.vue') },
       { path: 'discounts',    name: 'discounts',       meta: { mainNav: 'discounts' },      component: () => import('../views/DiscountsView.vue') },
@@ -169,7 +174,9 @@ const routes = [
       { path: 'reports/payment-summary', name: 'report-payment-summary', meta: { mainNav: 'reports', subNav: 'payment summary' },      component: () => import('../views/reports/PaymentSummaryReportView.vue') },
       { path: 'reports/arrangements',    name: 'report-arrangements',    meta: { mainNav: 'reports', subNav: 'arrangements' },         component: () => import('../views/reports/ArrangementsReportView.vue') },
       { path: 'reports/test-analytics',  name: 'report-test-analytics',  meta: { mainNav: 'reports', subNav: 'test analytics' },       component: () => import('../views/reports/TestAnalyticsReportView.vue') },
-      { path: 'reports/census',          name: 'report-census',          meta: { mainNav: 'reports', subNav: 'census' },               component: () => import('../views/reports/CensusReportView.vue') }
+      { path: 'reports/census',          name: 'report-census',          meta: { mainNav: 'reports', subNav: 'census' },               component: () => import('../views/reports/CensusReportView.vue') },
+      { path: 'reports/x-reading',       name: 'report-x-reading',       meta: { mainNav: 'reports', subNav: 'x-reading' },            component: () => import('../views/reports/XReadingReportView.vue') },
+      { path: 'reports/z-reading',       name: 'report-z-reading',       meta: { mainNav: 'reports', subNav: 'z-reading' },            component: () => import('../views/reports/ZReadingReportView.vue') }
     ]
   },
   { path: '/:pathMatch(.*)*', redirect: '/' }

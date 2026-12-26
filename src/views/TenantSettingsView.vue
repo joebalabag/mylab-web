@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, reactive, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useTenantStore } from '../stores/tenant'
 import { useDoctorsStore } from '../stores/doctors'
 import { useAuthStore } from '../stores/auth'
@@ -7,9 +8,28 @@ import { DOCTOR_SPECIALTIES } from '../api/doctors'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import Modal from '../components/Modal.vue'
 import OfflineModeSettings from '../components/OfflineModeSettings.vue'
+import TenantSettingsTerminalsSection from '../components/TenantSettingsTerminalsSection.vue'
 import { assetUrl } from '../api/client'
 import { THEME_PRESETS } from '../theme/presets'
 import { normalizeHex, applyTenantTheme } from '../theme/apply'
+
+// Tab state. Deep-link via ?tab=terminals so the setup-readiness checklist
+// can jump straight to the Terminals section.
+const route = useRoute()
+const router = useRouter()
+const TABS = ['general', 'terminals']
+const activeTab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'general')
+watch(activeTab, (v) => {
+  if (route.query.tab === v) return
+  router.replace({ query: { ...route.query, tab: v === 'general' ? undefined : v } })
+})
+watch(
+  () => route.query.tab,
+  (v) => {
+    const next = TABS.includes(v) ? v : 'general'
+    if (next !== activeTab.value) activeTab.value = next
+  }
+)
 
 const tenant  = useTenantStore()
 const doctors = useDoctorsStore()
@@ -444,9 +464,35 @@ function discard() {
       <div v-if="!canEdit" class="border-t border-slate-100 dark:border-slate-800 bg-amber-50 px-4 py-2 text-xs text-amber-800">
         You are signed in as <b>{{ auth.role || auth.user?.type || 'guest' }}</b>. Only a store <b>admin</b> or <b>manager</b> can save changes to company settings.
       </div>
+
+      <!-- Tabs. Terminals is a new section (not a route) so Company Settings
+           can host both 'General' company info and the terminal roster in one
+           place, matching the design spec. -->
+      <div class="flex items-center gap-1 overflow-x-auto border-t border-slate-100 dark:border-slate-800 px-2 py-1">
+        <button
+          type="button"
+          class="rounded-md px-3 py-1.5 text-xs font-semibold transition"
+          :class="activeTab === 'general'
+            ? 'bg-brand-50 text-brand-700'
+            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'"
+          @click="activeTab = 'general'"
+        >
+          General
+        </button>
+        <button
+          type="button"
+          class="rounded-md px-3 py-1.5 text-xs font-semibold transition"
+          :class="activeTab === 'terminals'
+            ? 'bg-brand-50 text-brand-700'
+            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'"
+          @click="activeTab = 'terminals'"
+        >
+          Terminals
+        </button>
+      </div>
     </div>
 
-    <div class="space-y-4">
+    <div v-show="activeTab === 'general'" class="space-y-4">
         <!-- Identity -->
         <div class="card">
           <div class="card-header">
@@ -975,6 +1021,10 @@ function discard() {
 
     </div>
 
+    <div v-show="activeTab === 'terminals'" class="space-y-4">
+      <TenantSettingsTerminalsSection />
+    </div>
+
     <!-- Doctor add / edit modal (independent save; doesn't touch Company Settings) -->
     <Modal :show="showDoctorModal"
            :title="editingDoctor ? 'Edit Doctor' : 'Add Doctor'"
@@ -1034,6 +1084,6 @@ function discard() {
       @confirm="doDeleteDoctor"
     />
 
-    <OfflineModeSettings />
+    <OfflineModeSettings v-show="activeTab === 'general'" />
   </div>
 </template>

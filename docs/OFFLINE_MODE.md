@@ -127,6 +127,27 @@ last opened online, so the results editor can render offline. If a
 report was never opened online, the editor surfaces a clear
 "open once with internet" message instead of a blank form.
 
+## Terminals + offline payments
+
+Offline payments carry the active `terminal_uuid` through the outbox
+just like the online path. On replay (`PaymentService.createPayment`),
+the server validates the terminal: it must exist, belong to the
+tenant, and have `status='active'`.
+
+If any of those checks fail — the terminal was renumbered, deactivated
+or deleted while the device was offline — the queued payment surfaces
+in the sync panel as a **conflict** (resolvable) rather than a fatal
+**error**, so an admin can retry from the UI after re-activating the
+terminal (or after editing the row to pick a different active one).
+This is driven by the sync-dispatcher's conflict classifier in
+`sync-dispatcher.service.ts` — `terminal` is one of the substrings that
+flips the status.
+
+Terminals themselves are not offline-capable — the `tenant_terminals`
+CRUD screen requires connectivity. A branch that will go offline
+should make sure its active terminals are in place before losing
+connection.
+
 ## Known limitations (v1)
 
 - **Requisition creation** stays online-only. A branch preparing for an
@@ -135,6 +156,8 @@ report was never opened online, the editor surfaces a clear
   separate server rows. A "merge patients" admin tool is a follow-up.
 - **Payment over-payment** surfaces as `conflict` on sync; the sync panel
   shows the row with a Retry button. Resolution is manual.
+- **Terminal deactivated while offline** — surfaces as `conflict` on
+  sync (see the section above), not fatal.
 - **Cached passwords for offline login** are not stored — the initial
   online login of the day must succeed before the station can drop
   offline. A cached JWT keeps the user signed in through the outage.
