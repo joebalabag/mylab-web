@@ -21,6 +21,7 @@ const sections = [
   { key: 'discounts',    label: '7 · Discounts & packages (optional)' },
   { key: 'team',         label: '8 · Add your team' },
   { key: 'operations',   label: '9 · Everyday operations' },
+  { key: 'terminals',    label: 'Terminals & printing' },
   { key: 'dashboard',    label: 'Dashboard' },
   { key: 'readiness',    label: 'Setup Readiness' },
   { key: 'reports',      label: 'Reports' },
@@ -508,13 +509,13 @@ onBeforeUnmount(() => { document.body.style.overflow = '' })
                       <div class="text-sm font-semibold text-slate-800 dark:text-slate-100 dark:text-slate-100">Cashier collects payment</div>
                     </div>
                     <p class="mt-1 pl-8 text-xs text-slate-600 dark:text-slate-300">
-                      <b>Cashier → + New Payment</b>. Search the case, tick which items to bill, apply a discount if needed, pick the method. For cash, quick-tap the denominations under <b>Amount Tendered</b> (<i>Exact</i>, 1000, 500, 200, 100, 50, 20, <i>Clear</i>) — each tap adds to the running amount so you can enter what the customer handed over without doing the math.
+                      <b>Cashier → + New Payment</b>. On first use of a shift you'll hit two one-time gates: the <b>Terminal Picker</b> (choose which active terminal / station you're on — its printer config will be used for the receipt) and <b>Cash on Hand</b> (declare the opening float in the drawer — needed for Z-Reading over/short at close). Then search the case, tick which items to bill, apply a discount if needed, pick the method. For cash, quick-tap the denominations under <b>Amount Tendered</b> (<i>Exact</i>, 1000, 500, 200, 100, 50, 20, <i>Clear</i>) — each tap adds to the running amount so you can enter what the customer handed over without doing the math.
                     </p>
                     <ul class="mt-1 pl-8 space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
                       <li>• <b>Cash / eWallet / Bank Transfer</b> — collected at the counter. eWallet + Bank need a provider + reference.</li>
                       <li>• <b>Arrangement</b> (A/R, Insurance, Paid Outside, Charity, Other) — no cash collected. Captures <b>Billed To</b> + Reference. Requisition still unlocks so the lab can proceed. A/R can be resolved later via the row action once collected.</li>
                     </ul>
-                    <p class="mt-1 pl-8 text-xs text-slate-600 dark:text-slate-300">Receipt opens for print after confirming. Void requires manager re-authentication.</p>
+                    <p class="mt-1 pl-8 text-xs text-slate-600 dark:text-slate-300">Receipt opens for print after confirming (auto-print if enabled on the terminal). Void requires manager re-authentication.</p>
                   </div>
                   <div class="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-3">
                     <div class="flex items-center gap-2">
@@ -538,6 +539,45 @@ onBeforeUnmount(() => { document.body.style.overflow = '' })
 
                 <div class="mt-4 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
                   🎉 That's the full pipeline. Every completed loop shows up on the Dashboard KPIs.
+                </div>
+              </section>
+
+              <!-- ─── Terminals & printing ────────────────────────────── -->
+              <section id="terminals" class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+                <h2 class="text-lg font-bold text-slate-800 dark:text-slate-100">Terminals &amp; printing</h2>
+                <p class="mt-2 text-sm text-slate-700 dark:text-slate-200">
+                  A <b>terminal</b> is a cashier station — a point of sale in your lab. Every payment is stamped
+                  with the terminal it was taken on, so Cashier Sales, X-Reading and Z-Reading can bucket takings
+                  by station (and each station can keep its own opening float, closing drawer total, and paired printer).
+                </p>
+                <div class="mt-3 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900">
+                  ✓ New labs start with <b>Terminal #1</b> already provisioned (thermal 58mm, USB connection, auto-print off).
+                  Single-station labs can ignore this section — the Cashier will just use that default terminal.
+                </div>
+                <p class="mt-3 text-sm text-slate-700 dark:text-slate-200">
+                  Open <b>Company Settings → Terminals</b> to rename, edit, or add stations.
+                </p>
+                <div class="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200">
+                    <div class="font-semibold text-slate-800 dark:text-slate-100">+ Add Terminal</div>
+                    <p class="mt-1">Enter the terminal number (unique in the lab) and optional printer details. Created as <b>Active</b>.</p>
+                  </div>
+                  <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200">
+                    <div class="font-semibold text-slate-800 dark:text-slate-100">Printer config (per station)</div>
+                    <p class="mt-1">Printer name, type (thermal 58mm / 80mm / A4 / Letter / short bond), connection (USB / Bluetooth / Network / Spooler / Serial), network IP + port, receipt copies, auto-print, cash-drawer kick.</p>
+                  </div>
+                  <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200">
+                    <div class="font-semibold text-slate-800 dark:text-slate-100">Set status · Active / Inactive</div>
+                    <p class="mt-1">Inactive terminals are hidden from the Cashier's Terminal Picker and rejected on new payments. Pre-existing payments keep their stamp regardless.</p>
+                  </div>
+                  <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200">
+                    <div class="font-semibold text-slate-800 dark:text-slate-100">Delete</div>
+                    <p class="mt-1">Hard delete — only allowed when no payments reference the terminal. Otherwise set it inactive.</p>
+                  </div>
+                </div>
+                <div class="mt-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-3 text-xs text-slate-600 dark:text-slate-300">
+                  📌 <b>Terminal × cashier model.</b> Any cashier can log in on any active terminal. The terminal is a <i>station</i>,
+                  the cashier is a <i>person</i> — their combination plus the business date is what X-Reading / Z-Reading groups on.
                 </div>
               </section>
 
@@ -577,7 +617,7 @@ onBeforeUnmount(() => { document.body.style.overflow = '' })
                 <div class="mt-3 grid gap-3 sm:grid-cols-2">
                   <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200">
                     <div class="font-semibold text-slate-800 dark:text-slate-100">Setup</div>
-                    <p class="mt-1">Company Settings (Lab Header, <b>Emailing Results</b> — auto or manual send, Report Signatories 1 or 2, Receipt Header), Users, Signatory Doctors.</p>
+                    <p class="mt-1">Company Settings (Lab Header, <b>Emailing Results</b> — auto or manual send, Report Signatories 1 or 2, Receipt Header, <b>Terminals</b> — at least one active, printer config per station), Users, Signatory Doctors.</p>
                   </div>
                   <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200">
                     <div class="font-semibold text-slate-800 dark:text-slate-100">Catalog</div>
@@ -616,6 +656,7 @@ onBeforeUnmount(() => { document.body.style.overflow = '' })
                   <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/60"><div class="font-semibold text-slate-800 dark:text-slate-100">Payment Summary</div><p class="mt-1 text-slate-600 dark:text-slate-300">Method × status breakdown with a doughnut chart.</p></div>
                   <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/60"><div class="font-semibold text-slate-800 dark:text-slate-100">Expense Report</div><p class="mt-1 text-slate-600 dark:text-slate-300">All expenses (or filtered by category) with category share doughnut + totals table.</p></div>
                   <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/60"><div class="font-semibold text-slate-800 dark:text-slate-100">Test Analytics</div><p class="mt-1 text-slate-600 dark:text-slate-300">Test volume trend, top-20 tests, category mix, and turnaround time (median / p95) per category.</p></div>
+                  <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3 text-xs dark:border-slate-800 dark:bg-slate-800/60"><div class="font-semibold text-slate-800 dark:text-slate-100">X-Reading / Z-Reading</div><p class="mt-1 text-slate-600 dark:text-slate-300">Per-terminal, per-cashier shift snapshot for a business date — payment-method breakdown, discounts, voids, cash collected, opening float, expected drawer, over/short. <b>X</b> is a mid-shift peek (reprint any time); <b>Z</b> closes the shift.</p></div>
                 </div>
               </section>
 
@@ -693,6 +734,10 @@ onBeforeUnmount(() => { document.body.style.overflow = '' })
                   <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3">
                     <div class="text-sm font-semibold text-slate-800 dark:text-slate-100 dark:text-slate-100">Void payment says "manager approval required".</div>
                     <p class="mt-1 text-xs text-slate-600 dark:text-slate-300">Cashiers can't self-void. The modal asks for a manager/admin username + password to sign off; the void is logged with that person's name in the Transact By column.</p>
+                  </div>
+                  <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3">
+                    <div class="text-sm font-semibold text-slate-800 dark:text-slate-100 dark:text-slate-100">My X-Reading only shows my own sales, not my co-worker's.</div>
+                    <p class="mt-1 text-xs text-slate-600 dark:text-slate-300">That's by design. When a regular user runs X or Z with no cashier filter selected, it locks to just that user's totals — cashiers never see peers' shift figures in their own reading. Admins and managers can pick a specific cashier or leave it on <b>All cashiers</b> to aggregate across everyone who worked the terminal.</p>
                   </div>
                   <div class="rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800 p-3">
                     <div class="text-sm font-semibold text-slate-800 dark:text-slate-100 dark:text-slate-100">The pathologist's name isn't printing on final reports.</div>
