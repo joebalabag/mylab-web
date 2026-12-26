@@ -203,7 +203,56 @@ Both sessions read their token on module load and push it into
   reference. Non-cash arrangements (A/R, insurance, paid outside) unlock
   the requisition immediately but money arrives later — the arrangement
   is closed with `PATCH /payment/:uuid/resolve-arrangement`.
+- **Terminal gate** — on mount the cashier view requires an **active
+  terminal** selected for this browser. If none is cached, a blocking
+  `TerminalPickerModal` prompts the cashier to pick one; auto-selected
+  silently when the tenant has exactly one active terminal. Payment
+  rows carry the selected `terminal_uuid` (validated server-side); the
+  Cashier view shows the active terminal + paired printer as summary
+  cards (click to switch).
+- **Cash-on-hand** — a second blocking modal (`CashOnHandGate`) asks the
+  cashier to declare an opening float before any payment is taken on
+  the terminal. Store is local (`localStorage` keyed by tenant /
+  terminal / cashier / business_date); the row flips to `closed` from
+  the Z-Reading view's **Close Shift & Print** action.
+- **Auto-print** — when the active terminal has `auto_print_receipt`
+  on AND a printer is paired for this browser, successful payments
+  fire `printerRouter.printReceipt` and show a toast only. Without
+  a paired printer there's no router call and no fallback — operators
+  can still open the receipt modal from the row **View** / **Reprint**.
 - Void requires a manager password (`POST /auth/verify-manager`).
+
+### Terminals (`/settings/tenant?tab=terminals` + `/settings/terminals`)
+
+- **Company Settings → Terminals tab** — per-tenant terminal CRUD. Each
+  row is a cashier station: terminal number, printer config, active /
+  inactive. Access gated by admin / manager (nav 19 `store settings ·
+  terminals`).
+- **Terminal Settings** (`/settings/terminals`, Administration) —
+  per-terminal printer config with a live sample receipt preview that
+  switches between thermal 58/80mm and regular A4/Letter paper. Access
+  gated by `terminal settings · all-access` (nav 20, admin + manager
+  only; cashier role is denied by spec).
+- Backed by `GET /tenant-terminal/dashboard`, `/view/:uuid`,
+  `/create`, `/update/:uuid`, `/set-status/:uuid`, `/delete/:uuid`.
+  Store: `stores/tenantTerminals.js`; active-terminal selection cached
+  per browser in `stores/activeTerminal.js`.
+
+### Printing stack (`src/utils/*Printer*.js`, `escpos.js`, `receiptPdf.js`)
+
+- `printerRouter.js` multiplexes **WebUSB**, **BLE**, the **POS Print
+  Helper** spooler (`127.0.0.1:47811`), **network / IP:port**, and
+  **serial** printers based on the active terminal's
+  `printer_connection`.
+- `escpos.js` builds ESC/POS thermal receipts matching the Terminal
+  Settings sample preview (header → Slip/Date/Payee → items →
+  Discount / Sub Total / Total Due → Cash / Change → Cashier /
+  Terminal footer).
+- `receiptPdf.js` builds short-bond / A4 / Letter PDFs via jsPDF.
+- `spoolerPrinter.js` talks to the shared POS Print Helper (same port
+  as the sibling `grocery-pos` project — one helper per machine).
+- Also used by `XReadingReportView` / `ZReadingReportView` via
+  `printerRouter.printXZReading` in the matching paper size.
 
 ### Laboratory (`/laboratory`)
 

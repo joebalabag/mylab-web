@@ -36,9 +36,12 @@ use it every day:
   - [1.14 Users](#114-users)
   - [1.15 Doctors](#115-doctors)
   - [1.16 Company Settings (branding + templates)](#116-company-settings-branding--templates)
-  - [1.17 Subscription](#117-subscription)
-  - [1.18 Reports](#118-reports)
-  - [1.19 Change your own password](#119-change-your-own-password)
+  - [1.17 Terminals](#117-terminals)
+  - [1.18 Terminal Settings (printer config)](#118-terminal-settings-printer-config)
+  - [1.19 Subscription](#119-subscription)
+  - [1.20 Reports](#120-reports)
+  - [1.21 X-Reading & Z-Reading](#121-x-reading--z-reading)
+  - [1.22 Change your own password](#122-change-your-own-password)
 - [Part 2 — Public views](#part-2--public-views)
   - [2.1 Public lab report (QR link)](#21-public-lab-report-qr-link)
   - [2.2 Registration & verification](#22-registration--verification)
@@ -122,11 +125,17 @@ Every unchecked item deep-links to the screen that resolves it:
 - Import pre-loaded catalog
 - Add at least one doctor (medtech + pathologist)
 - Create your first non-admin user
+- **Add your terminals** — required; opens Company Settings → Terminals.
+  New labs start with **Terminal #1** auto-provisioned, so this step is
+  already green unless you deactivate every terminal.
+- **Configure terminal printer** — optional; opens Terminal Settings.
+  Green once at least one active terminal has a printer named OR has
+  auto-print enabled.
 - Register your first patient
 - Open your first case
 
-Once every step is green, MyLab tucks the tile away — you can still
-revisit `/setup-readiness` any time from the sidebar.
+Once every required step is green, MyLab tucks the tile away — you can
+still revisit `/setup-readiness` any time from the sidebar.
 
 ---
 
@@ -216,6 +225,25 @@ Payment collection lives here. Two entry points:
    shows every finalised requisition waiting for payment across all
    cases.
 
+**Before you can take a payment — two one-time gates per shift:**
+
+1. **Pick a terminal.** On first open each browser needs a terminal
+   selected. If the lab has exactly one active terminal, MyLab picks it
+   silently. Otherwise the **Terminal Picker** modal lists active
+   terminals; pick yours. The selection is remembered for this browser
+   until you switch (click the Terminal card at the top of the Cashier
+   view).
+2. **Declare opening cash.** The **Cash on Hand** modal asks for your
+   starting float before any payment is taken on this terminal /
+   business day. The value is used by **X-Reading / Z-Reading** to show
+   expected vs declared drawer totals. Close the shift at end-of-day
+   from the Z-Reading view.
+
+Every successful payment is stamped with the active terminal; the
+server rejects payments for a terminal that doesn't belong to your
+tenant or that has been deactivated, and the Cashier Sales / X-Reading
+/ Z-Reading reports bucket payments by terminal.
+
 **Payment form:**
 
 - Pick which requisition items are being paid this transaction (partial
@@ -236,10 +264,16 @@ Payment collection lives here. Two entry points:
 
 **Receipt:**
 
-- After a successful payment, MyLab renders a receipt in the browser you
-  can print or save.
+- When the active terminal has **auto-print** enabled **and** a printer
+  is paired for this browser, MyLab prints the receipt silently via
+  the configured printer channel (USB / Bluetooth / network / POS
+  Print Helper spooler) and shows a toast. If nothing is paired, no
+  print happens — open the receipt yourself from the row action menu
+  (**View** / **Reprint**).
 - Receipt copy comes from **Company Settings** — either the auto-generated
   block plus your header/footer text, or fully custom multi-line copy.
+- Paper size and ESC/POS vs PDF layout come from the active terminal's
+  **Terminal Settings** (thermal 58/80mm or regular A4 / Letter).
 
 ---
 
@@ -440,7 +474,92 @@ Everything that decides what your reports and receipts *look* like.
 
 ---
 
-### 1.17 Subscription
+### 1.17 Terminals
+
+A **terminal** is a cashier station — a point of sale in your lab.
+Every payment taken from the Cashier view is stamped with the terminal
+it was taken on, so Cashier Sales, X-Reading and Z-Reading can bucket
+takings by station (and so each station can keep its own opening float,
+closing drawer total, and paired printer).
+
+Open **Company Settings → Terminals** (sidebar → Administration → Store
+Settings → **Terminals** tab).
+
+**New labs start with one terminal already provisioned** — Terminal #1,
+`thermal_58mm`, USB connection, auto-print off. You can rename it, edit
+its printer, or add more; you cannot delete the last active terminal
+(the Cashier screen needs at least one to function).
+
+**Row actions:**
+
+- **+ Add Terminal** — enter the terminal number (unique in the lab)
+  and optional printer details. The row is created as **Active**.
+- **Edit** — change the terminal number, printer name, printer type
+  (thermal 58mm / 80mm / A4 / Letter / short bond), printer connection
+  (USB / Bluetooth / Network / Spooler / Serial), network IP + port,
+  receipt copies, auto-print toggle, cash-drawer toggle.
+- **Set status** → **Active / Inactive**. Inactive terminals are hidden
+  from the Terminal Picker on `/cashier` and rejected when a payment
+  tries to reference them. Pre-existing payments keep their terminal
+  stamp regardless.
+- **Delete** — hard delete. Only allowed when no payments reference
+  this terminal (the FK is `ON DELETE RESTRICT`); otherwise set it
+  inactive instead.
+
+**Terminal × cashier model.** Any cashier (any user with Cashier
+access) can log in on any active terminal. The terminal is a *station*,
+the cashier is a *person* — their combination plus the business date
+is what X-Reading / Z-Reading groups on.
+
+Access: nav 19 (`store settings · terminals`), auto-granted on upgrade
+to anyone who already holds the legacy `store settings` row.
+
+**Super admin visibility.** The backend supports cross-tenant terminal
+reads for super admins (`GET /tenant-terminal/dashboard` with a
+`tenant_uuid` filter), but the platform console does not yet expose a
+cross-tenant Terminals screen. Super admins who need to inspect or
+change another tenant's terminals do so via the API for now.
+
+---
+
+### 1.18 Terminal Settings (printer config)
+
+For labs that want the Cashier view to print silently, open
+**Administration → Terminal Settings**. The screen lists every terminal
+and lets you tune the printer side without having to open the
+individual CRUD modals from Company Settings.
+
+- **Pick a terminal** from the dropdown (or click a row).
+- **Printer name** — a human label ("Front desk Epson", "Back office
+  HP").
+- **Paper size** — thermal 58mm, thermal 80mm, A4, Letter, short bond.
+  Switches the receipt layout accordingly.
+- **Connection** — USB (WebUSB), Bluetooth (BLE), Network (IP + port),
+  Spooler (shared POS Print Helper on `127.0.0.1:47811`), Serial.
+- **Receipt copies** — 1, 2, 3.
+- **Auto-print after payment** — when on, successful payments
+  immediately print on this browser through the configured channel; no
+  modal, just a toast. Off (the default) means the operator prints by
+  hand.
+- **Open cash drawer** — fires the ESC/POS kick command after each
+  thermal receipt.
+
+**Live sample preview** on the right shows what a receipt will look
+like with the current settings — including the header text from
+Company Settings — so you can verify alignment before taking a real
+payment.
+
+Pairing a USB or Bluetooth printer is a **per-browser** action —
+WebUSB / BLE permission is granted to the browser, not to the
+terminal row. Switch browsers or reinstall the PWA → you'll pair
+again. The spooler and network connections survive browser changes.
+
+Access: nav 20 (`terminal settings · all-access`), admin + manager
+only; cashier role is denied by spec.
+
+---
+
+### 1.19 Subscription
 
 Show current plan, expiry, and renew / upgrade.
 
@@ -469,9 +588,9 @@ Show current plan, expiry, and renew / upgrade.
 
 ---
 
-### 1.18 Reports
+### 1.20 Reports
 
-Twelve report screens, each with a date-range or year filter and CSV
+Thirteen report screens, each with a date-range or year filter and CSV
 export.
 
 | Report | What it shows |
@@ -482,19 +601,83 @@ export.
 | **Daily Sales** | Day-by-day revenue for reconciliation. |
 | **Daily Tests** | Day-by-day test volume. |
 | **Daily Detailed Sales** | Line-by-line — every payment, item, discount. |
-| **Cashier Sales** | Per-cashier / per-method totals. |
+| **Cashier Sales** | Per-cashier / per-method totals. Optional terminal filter. |
 | **Voids** | Voided payments with authoriser + reason. |
 | **Discounts** | Discount activity (which fired, how often). |
 | **Expenses** | Expense activity by category. |
 | **Payment Summary** | Method split for the range. |
 | **Test Analytics** | Volume by test, by category, and **TAT** (paid → finalized time distribution). |
+| **X-Reading / Z-Reading** | Per-terminal, per-cashier shift snapshot for a business date. See [§1.21](#121-x-reading--z-reading). |
 
 Every table paginates client-side; **Export CSV** mirrors on-screen
 columns.
 
 ---
 
-### 1.19 Change your own password
+### 1.21 X-Reading & Z-Reading
+
+**X-Reading** and **Z-Reading** are the two cashier-closing reports
+every lab operator eventually needs: a per-shift totals slip that
+reconciles the physical drawer with what MyLab recorded.
+
+Both share the same backend payload (`GET /reports/x-reading`); the
+difference is purely workflow:
+
+| | **X-Reading** | **Z-Reading** |
+|---|---|---|
+| When | Any time during the shift. | Once, at end of shift. |
+| What it does | Non-destructive peek. Reprint as many times as you like. | Closing: records the closing drawer total, computes over / short, and flips today's Cash-on-Hand row to **closed** so the next shift opens a new one. |
+| Needs declared closing cash? | No. | Yes. |
+
+**Required filter:** terminal. **Optional filters:** cashier, business
+date (defaults to today in Asia/Manila).
+
+**Cashier scoping — important:** when you open X or Z as a regular
+staff user and leave the Cashier filter on **(me)**, the report is
+locked to your own user — you see only what *you* collected on that
+terminal. This is intentional: cashiers don't see peers' shift totals
+in their own X/Z. Admins and managers can pick a specific cashier or
+leave it on **All cashiers** to aggregate across everyone who worked
+the terminal.
+
+**What the slip shows:**
+
+- Header — tenant name, terminal number, cashier name, business date,
+  slip type (X or Z).
+- **Payment method breakdown** — each payment method used that shift
+  (cash plus any arrangement / e-wallet / bank methods your tenant
+  uses). Count + gross for each method.
+- **Subtotal → Discounts → Gross** — Gross is the shift total after
+  discounts (subtotal − discounts).
+- **Voids** — count + amount voided during the shift, shown on their
+  own line and **not** subtracted from Gross.
+- **Cash collected** — the cash-method subtotal used to reconcile the
+  drawer.
+- **Opening float** — the amount declared when the shift started (from
+  the Cash on Hand gate at Cashier open).
+- **Expected drawer total** — opening float + cash collected.
+- **Closing drawer (Z only)** — you declare the counted amount; MyLab
+  computes **Over / Short** = declared − expected.
+
+**Printing:** both views print via the active terminal's configured
+printer channel in the matching paper size (thermal 58/80mm via ESC/POS,
+or A4 / Letter via PDF). If no printer is paired for this browser the
+view still renders on screen — you can take a screenshot or **Export
+CSV**.
+
+**Close Shift (Z-Reading only):** after entering closing cash, click
+**Close Shift & Print**. The current shift's Cash-on-Hand row flips to
+**closed** (local-to-browser storage). The button is disabled with a
+tooltip if preconditions aren't met (e.g. no opening float declared,
+no cashier selected on a user token).
+
+Access: nav 414 (`reports · x-reading`) and nav 415 (`reports ·
+z-reading`), auto-granted on upgrade to anyone who already holds
+Dashboard access (nav 300).
+
+---
+
+### 1.22 Change your own password
 
 Click your initials in the top-right → **Change password**.
 
